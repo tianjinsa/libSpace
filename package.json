@@ -1,0 +1,35 @@
+{
+  "name": "libspace",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "setup:local": "node scripts/setup.mjs",
+    "package": "pnpm build && node scripts/package.mjs",
+    "db:audit": "tsx --env-file=.env scripts/audit.ts",
+    "dev": "pnpm --parallel --filter @libspace/web --filter @libspace/server dev",
+    "db:migrate": "tsx --env-file=.env apps/server/src/cli.ts migrate",
+    "db:seed": "tsx --env-file=.env apps/server/src/cli.ts seed",
+    "db:reset": "tsx --env-file=.env apps/server/src/cli.ts reset",
+    "build": "pnpm --filter @libspace/server build && pnpm --filter @libspace/web build",
+    "check": "tsc --noEmit && pnpm --filter @libspace/web check",
+    "test": "vitest run",
+    "test:layout": "tsx scripts/layout.ts",
+    "test:flow": "node --env-file=.env scripts/flow.mjs --local-demo",
+    "test:input": "node --env-file=.env scripts/map-input.mjs",
+    "test:e2e": "node --env-file=.env scripts/plan-check.mjs",
+    "format": "prettier --write \"apps/**/*.{vue,ts,css,json,html}\" \"packages/**/*.{ts,json}\" \"database/**/*.ts\" \"tests/*.ts\" \"scripts/*.{cjs,mjs,ts}\" vitest.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "tsx": "^4.20.0",
+    "vitest": "^4.0.0",
+    "prettier": "^3.6.0"
+  }
+}

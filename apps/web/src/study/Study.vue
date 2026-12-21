@@ -1,0 +1,644 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { midnight, clockText, dayLabel, durations, quarters, rangeLabel } from './timing'
+import DayBar from './DayBar.vue'
+import TimeGrid from './TimeGrid.vue'
+import Paginator from 'primevue/paginator'
+import {
+  PlugZap,
+  MapPin,
+  DoorOpen,
+  Armchair,
+  ArrowRight,
+  CalendarClock,
+  Clock3,
+  Filter,
+  Flag,
+} from 'lucide-vue-next'
+import {
+  useApp,
+  resources,
+  deskStyles,
+  floors,
+  byId,
+  nameOf,
+  ancestors,
+  effects,
+  conflict,
+  formatTime,
+  bookingStep,
+  bookingBounds,
+  minute,
+  day,
+} from '../store'
+import type { Place, Personal } from '../store'
+import Report from '../map/Report.vue'
+const props = defineProps<{ quick?: string }>()
+const emit = defineEmits<{ close: [] }>()
+const a = useApp(),
+  route = useRoute(),
+  router = useRouter()
+const initial = byId.get(String(props.quick || route.query.id)),
+  isStudent = computed(() => a.role === 'student')
+const room = ref(initial?.kind === 'room'),
+  floor = ref(initial?.floor ?? ''),
+  zone = ref(''),
+  power = ref(false),
+  healthy = ref(false),
+  available = ref(!initial && isStudent.value),
+  people = ref(1),
+  first = ref(0)
+const design = ref('')
+const designs = [
+  { name: '全部座型', id: '' },
+  ...Object.entries(deskStyles).map(([id, name]) => ({ id, name })),
+]
+const styleLabel = (p: Place) => deskStyles[p.design as keyof typeof deskStyles] || '阅读席'
+const slotsById = computed(() => {
+  const map = new Map<string, typeof a.state.slots>()
+  for (const entry of a.state.slots) {
+    if (!map.has(entry.target)) map.set(entry.target, [])
+    map.get(entry.target)!.push(entry)
+  }
+  return map
+})
+const bounds = computed<{ first: number; last: number }>((prev) => {
+  const next = bookingBounds(a.now)
+  return prev?.first === next.first && prev.last === next.last ? prev : next
+})
+const today = computed(() => midnight(a.now))
+const start = ref(bounds.value.first),
+  duration = ref(60),
+  selected = ref<Place | undefined>(initial && resources.includes(initial) ? initial : undefined),
+  report = ref('')
+const me = ref<Personal>()
+const mine = computed(
+  () => me.value?.bookings.filter((b) => ['已预约', '已签到'].includes(b.status)) ?? [],
+)
+const dates = computed(() =>
+  Array.from({ length: 8 }, (_, i) => {
+    const value = today.value + i * day
+    return { value, label: dayLabel(value, today.value), disabled: value + day <= bounds.value.first }
+  }),
+)
+const date = computed({
+  get: () => midnight(start.value),
+  set: (value: number) => {
+    const time = value + start.value - midnight(start.value)
+    start.value = Math.max(bounds.value.first, Math.min(bounds.value.last, time))
+  },
+})
+const starts = computed(() =>
+  quarters(date.value)
+    .filter((t) => t >= bounds.value.first && t <= bounds.value.last)
+    .map((value) => ({ value, label: clockText(value) })),
+)
+watch(bounds, (v) => {
+  if (!selected.value && start.value < v.first) start.value = v.first
+})
+watch(selected, (v) => {
+  if (!v && props.quick) emit('close')
+  if (!v && start.value < bounds.value.first) start.value = bounds.value.first
+})
+const currentTime = computed(() => {
+  const now = a.now
+  let boundary = Math.floor(now / minute) * minute
+  for (const s of a.state.slots)
+    for (const time of [s.starts, s.ends]) if (time <= now) boundary = Math.max(boundary, time)
+  return boundary
+})
+const times = computed(() => ({ from: start.value, to: start.value + duration.value * minute }))
+const levels = computed(() => [
+  { label: '全部楼层', id: '' },
+  ...floors
+    .filter((f) => resources.some((p) => p.floor === f.id && p.kind === (room.value ? 'room' : 'seat')))
+    .map((f) => ({ label: f.id + ' · ' + f.name, id: f.id })),
+])
+const areas = computed(() => [
+  { label: '全部区域', id: '' },
+  ...[
+    ...new Set(
+      resources
+        .filter((p) => (p.kind === 'room') === room.value && (!floor.value || floor.value === p.floor))
+        .map((p) => ancestors(p.id).find((x) => x.includes('-Z'))!),
+    ),
+  ].map((id) => ({ label: id + ' ' + nameOf(id), id })),
+])
+function describe(p: Place) {
+  const s = effects(p.id, a.state)
+  const slots = slotsById.value.get(p.id) ?? []
+  const busy = slots.find((b) => conflict(times.value.from, times.value.to, b.starts, b.ends))
+  const used = busy?.checked && busy.starts <= currentTime.value && busy.ends > currentTime.value
+  const state = s.closed
+    ? '暂停开放'
+    : s.blocked
+      ? '故障停用'
+      : used
+        ? '使用中'
+        : busy
+          ? '已预约'
+          : s.faults.length
+            ? '服务受限'
+            : '可预约'
+  const disabled =
+    !!busy || s.blocked || !!(power.value && !s.power && !room.value) || people.value > p.capacity!
+  return {
+    p,
+    s,
+    slots,
+    busy,
+    state,
+    disabled,
+    area: nameOf(ancestors(p.id).find((x) => x.includes('-Z'))!),
+    score:
+      (disabled ? 100 : 0) +
+      s.faults.length * 8 +
+      (room.value ? p.capacity! - people.value : 0) +
+      slots.length,
+  }
+}
+const result = computed(() =>
+  resources
+    .filter(
+      (p) =>
+        (p.kind === 'room') === room.value &&
+        (!floor.value || floor.value === p.floor) &&
+        (!zone.value || ancestors(p.id).includes(zone.value)) &&
+        (!design.value || p.design === design.value) &&
+        p.capacity! >= people.value,
+    )
+    .map(describe)
+    .filter(
+      (item) =>
+        (!power.value || item.s.power) &&
+        (!healthy.value || !item.s.faults.length) &&
+        (!available.value || !item.disabled),
+    )
+    .sort((x, y) => x.score - y.score || x.p.id.localeCompare(y.p.id)),
+)
+const selectedItem = computed(() => (selected.value ? describe(selected.value) : null))
+const invalidTime = computed(
+  () =>
+    start.value < bounds.value.first ||
+    start.value > bounds.value.last ||
+    start.value % bookingStep !== 0,
+)
+const restriction = computed(() => me.value && me.value.stats.banUntil > a.now)
+const clash = computed(() =>
+  me.value?.bookings.find(
+    (b) =>
+      ['已预约', '已签到'].includes(b.status) &&
+      conflict(b.starts, b.ends, times.value.from, times.value.to),
+  ),
+)
+function tab(value: boolean) {
+  room.value = value
+  design.value = ''
+  floor.value = ''
+  people.value = 1
+  power.value = false
+  zone.value = ''
+  selected.value = undefined
+}
+watch(floor, () => (zone.value = ''))
+watch(
+  [floor, zone, design, room, people, available, power, healthy, start, duration],
+  () => (first.value = 0),
+)
+watch(
+  () => result.value.length,
+  (n) => {
+    if (first.value >= n) first.value = 0
+  },
+)
+watch(
+  () => a.stamp('study'),
+  async () => {
+    if (isStudent.value) {
+      try {
+        me.value = await a.api<Personal>('me')
+      } catch (e) {
+        a.error(e)
+      }
+    }
+  },
+  { immediate: true },
+)
+async function confirm() {
+  if (!selected.value || invalidTime.value) return
+  const starts = start.value
+  if (
+    await a.act(
+      'reserve',
+      {
+        target: selected.value.id,
+        starts,
+        ends: starts + duration.value * minute,
+        people: people.value,
+        needPower: power.value,
+      },
+      '预约成功，请按时在公共终端签到',
+    )
+  ) {
+    selected.value = undefined
+    if (!props.quick) await router.push(a.link('records', { tab: '预约' }))
+  }
+}
+</script>
+<template>
+  <div v-if="!quick" class="content study">
+    <div class="section-head">
+      <div>
+        <h1>{{ isStudent ? '自习预约' : '自习资源' }}</h1>
+        <p>
+          {{
+            isStudent
+              ? '选择合适的时段和空间，到馆后在公共终端完成签到。'
+              : '按时段查看全馆自习座位与研讨室的使用情况。'
+          }}
+        </p>
+      </div>
+      <Button
+        v-if="isStudent"
+        severity="secondary"
+        outlined
+        @click="router.push(a.link('records', { tab: '预约' }))"
+        ><CalendarClock />我的预约</Button
+      >
+    </div>
+    <div v-if="restriction" class="note danger">
+      因未到次数达到限制，暂时无法预约。{{ formatTime(me!.stats.banUntil) }} 恢复资格。
+    </div>
+    <section class="panel">
+      <div class="tabs">
+        <button class="row" :class="{ active: !room }" @click="tab(false)"><Armchair />自习座位</button>
+        <button class="row" :class="{ active: room }" @click="tab(true)">
+          <DoorOpen />多媒体自习室
+        </button>
+      </div>
+      <div class="filter-grid">
+        <label
+          >预约日期<Select
+            v-model="date"
+            :options="dates"
+            option-label="label"
+            option-value="value"
+            option-disabled="disabled"
+            aria-label="预约日期"
+        /></label>
+        <label
+          >开始时间<Select
+            v-model="start"
+            :options="starts"
+            option-label="label"
+            option-value="value"
+            aria-label="开始时间"
+            scroll-height="240px"
+        /></label>
+        <label
+          >使用时长<Select
+            v-model="duration"
+            :options="durations"
+            option-label="label"
+            option-value="value"
+        /></label>
+        <label v-if="!room"
+          >所在楼层<Select
+            v-model="floor"
+            placeholder="全部楼层"
+            :options="levels"
+            option-label="label"
+            option-value="id"
+        /></label>
+        <label v-else
+          >使用人数<InputNumber v-model="people" show-buttons :min="1" :max="12" :allow-empty="false"
+        /></label>
+        <label
+          >区域<Select
+            v-model="zone"
+            placeholder="全部区域"
+            :options="areas"
+            option-label="label"
+            option-value="id"
+        /></label>
+      </div>
+      <div class="row wrap choices">
+        <Select
+          v-if="!room"
+          v-model="design"
+          class="style-pick"
+          placeholder="全部座型"
+          :options="designs"
+          option-label="name"
+          option-value="id"
+          aria-label="座位类型"
+        />
+        <label v-if="!room" class="inline"><ToggleSwitch v-model="power" />需要电源</label>
+        <label class="inline"><ToggleSwitch v-model="healthy" />环境正常</label>
+        <label class="inline"><ToggleSwitch v-model="available" />仅看空闲</label>
+        <div class="grow"></div>
+        <small class="row"
+          ><Clock3 />{{ dayLabel(date, today) }} · {{ rangeLabel(start, times.to) }}（北京时间）</small
+        >
+      </div>
+    </section>
+    <div v-if="invalidTime" class="note warn">时间已过或超出 7 天范围，请重新选择。</div>
+    <div v-else-if="clash" class="note warn">你已在此时段预约了 {{ clash.target }}，请调整时间。</div>
+    <div class="between wrap">
+      <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
+      <div class="time-key">
+        <span>可选</span><span>本次</span><span>已占用</span
+        ><small>每 15 分钟一格 · 最多提前 7 天</small>
+      </div>
+    </div>
+    <div class="grid seat-grid">
+      <div
+        v-for="({ p, s, state, disabled, area, busy, slots }, i) in result.slice(first, first + 12)"
+        :key="p.id"
+        class="panel resource"
+        :class="{ preferred: first + i === 0 && !disabled }"
+      >
+        <div class="row">
+          <div class="icon-box">
+            <DoorOpen v-if="room" /><PlugZap v-else-if="s.power" /><Armchair v-else />
+          </div>
+          <div class="grow">
+            <h3>{{ p.id }}</h3>
+            <small
+              >{{ area }} · {{ room ? p.capacity + ' 人' : styleLabel(p)
+              }}{{ s.power ? ' · 有电源' : '' }}</small
+            >
+          </div>
+          <Tag
+            :value="state"
+            :severity="s.blocked ? 'secondary' : busy ? 'info' : s.faults.length ? 'warn' : 'success'"
+          />
+        </div>
+        <div v-if="room" class="muted">{{ p.services?.join(' · ') }}</div>
+        <small v-if="s.faults.length" class="warning">{{
+          s.faults.map((f) => f.kind + '异常').join(' · ')
+        }}</small>
+        <DayBar
+          :date="date"
+          :from="start"
+          :to="times.to"
+          :slots="slots"
+          :min="bounds.first"
+          :max="bounds.last + bookingStep"
+          :closed="s.blocked"
+        />
+        <div class="between resource-buttons">
+          <Button text size="small" severity="secondary" @click="a.locate(p.id)"><MapPin />地图</Button>
+          <Button size="small" :outlined="!isStudent || disabled" @click="selected = p"
+            >{{ isStudent && !disabled ? '选择预约' : '时段详情' }}<ArrowRight
+          /></Button>
+        </div>
+      </div>
+    </div>
+    <div v-if="!result.length" class="empty"><Filter />没有符合条件的空间，请调整时间或筛选条件。</div>
+    <Paginator
+      v-if="result.length > 12"
+      v-model:first="first"
+      :rows="12"
+      :total-records="result.length"
+      :page-link-size="3"
+    />
+  </div>
+  <Dialog
+    :visible="!!selected"
+    :style="{ width: 'min(560px, 96vw)' }"
+    modal
+    :header="isStudent ? '确认预约信息' : '查看资源时段'"
+    @update:visible="selected = undefined"
+  >
+    <div v-if="selected && selectedItem" class="form reservation">
+      <div class="between">
+        <h2>{{ selected.id }}</h2>
+        <Tag :value="selectedItem.state" />
+      </div>
+      <p>
+        {{ selectedItem.area }} · {{ room ? '' : styleLabel(selected) + ' · '
+        }}{{ room ? selected.capacity + ' 人研讨室' : selectedItem.s.power ? '电源插座席' : '自习座位' }}
+      </p>
+      <div class="two">
+        <label
+          >预约日期<Select
+            v-model="date"
+            :options="dates"
+            option-label="label"
+            option-value="value"
+            option-disabled="disabled"
+            aria-label="选择预约日期"
+        /></label>
+        <label
+          >使用时长<Select
+            v-model="duration"
+            :options="durations"
+            option-label="label"
+            option-value="value"
+            aria-label="选择使用时长"
+        /></label>
+      </div>
+      <label v-if="room"
+        >同行人数（含本人）<InputNumber
+          v-model="people"
+          :min="1"
+          :max="selected.capacity"
+          show-buttons
+          :allow-empty="false"
+      /></label>
+      <TimeGrid
+        v-model="start"
+        :date="date"
+        :duration="duration"
+        :min="bounds.first"
+        :max="bounds.last"
+        :slots="selectedItem.slots"
+        :mine="mine"
+        :closed="selectedItem.s.blocked"
+      />
+      <small v-if="isStudent"
+        >可提前 15 分钟签到。开始后签到算迟到，超过 30 分钟或时段结束会释放资源。</small
+      >
+      <p v-if="selectedItem.s.faults.length" class="warning">
+        {{ selectedItem.s.faults.map((f) => f.kind + '异常').join(' · ') }}
+      </p>
+    </div>
+    <template #footer>
+      <div v-if="selected && selectedItem" class="booking-footer">
+        <div class="chosen-time">
+          <b>{{ dayLabel(date, today) }} · {{ rangeLabel(start, times.to) }}</b
+          ><small>北京时间</small>
+        </div>
+        <p
+          v-if="invalidTime || clash || restriction || selectedItem.busy || selectedItem.s.blocked"
+          class="bad"
+        >
+          {{
+            invalidTime
+              ? '时间已过，请重新选择开始时间'
+              : restriction
+                ? '预约资格受限'
+                : selectedItem.s.blocked
+                  ? '此资源已停用'
+                  : clash
+                    ? '与个人预约重叠，请换一个时间'
+                    : '所选时段已被占用，请选择其他空档'
+          }}
+        </p>
+        <div class="actions">
+          <Button v-if="!quick" severity="secondary" outlined @click="a.locate(selected.id)"
+            ><MapPin />定位</Button
+          >
+          <Button v-if="a.role !== 'kiosk'" severity="secondary" text @click="report = selected.id"
+            ><Flag />上报</Button
+          >
+          <Button
+            v-if="isStudent"
+            class="grow"
+            :loading="a.pending"
+            :disabled="selectedItem.disabled || !!restriction || !!clash || invalidTime"
+            @click="confirm"
+            >确认预约</Button
+          >
+        </div>
+      </div>
+    </template>
+  </Dialog>
+  <Report v-model="report" />
+</template>
+<style scoped>
+.reservation {
+  gap: 12px;
+}
+.reservation > p {
+  margin-top: -5px;
+  color: #64748b;
+}
+.reservation > p.bad {
+  color: #b91c1c;
+}
+.booking-footer {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  text-align: left;
+}
+.booking-footer p {
+  font-size: 13px;
+  margin: 0;
+}
+.booking-footer .actions {
+  width: 100%;
+  gap: 6px;
+}
+.booking-footer .p-button {
+  padding-inline: 12px;
+}
+.chosen-time {
+  font-size: 14px;
+  padding: 11px 13px;
+  color: #3730a3;
+  background: #eef2ff;
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.chosen-time small {
+  margin-left: 8px;
+  color: #6366f1;
+}
+.time-key {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #475569;
+}
+.time-key span::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #99f6e4;
+  margin-right: 4px;
+}
+.time-key span:nth-child(2)::before {
+  background: #4f46e5;
+}
+.time-key span:nth-child(3)::before {
+  background: repeating-linear-gradient(-45deg, #ea580c 0 4px, #fb923c 4px 6px);
+}
+.style-pick {
+  min-width: 132px;
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.8fr 1fr 1fr 1.2fr;
+  gap: 16px;
+}
+.choices {
+  gap: 22px;
+}
+.seat-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
+}
+.resource {
+  padding: 17px;
+  gap: 12px;
+}
+.resource h3 {
+  font-variant-numeric: tabular-nums;
+}
+.resource-buttons {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: auto;
+}
+.resource.preferred {
+  border-color: #a5b4fc;
+}
+.choices small svg {
+  width: 15px;
+}
+@media (max-width: 1060px) {
+  .filter-grid > label:last-child {
+    grid-column: 1/-1;
+  }
+
+  .filter-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .choices {
+    gap: 13px;
+  }
+  .choices label {
+    font-size: 13px;
+  }
+  .choices small {
+    width: 100%;
+  }
+}
+@media (max-width: 560px) {
+  .reservation {
+    gap: 8px;
+  }
+  .choices {
+    gap: 12px;
+  }
+  .choices .grow {
+    display: none;
+  }
+  .resource {
+    padding: 15px;
+  }
+  .filter-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+</style>

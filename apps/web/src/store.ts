@@ -1,0 +1,263 @@
+import { computed, ref, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
+import { useToast } from 'primevue/usetoast'
+import { initialLifts, overviewTopics } from '../../../packages/shared'
+import type { Overview, OverviewTopic, OverviewPatch, Role, User } from '../../../packages/shared'
+import type { Page } from './router'
+export * from '../../../packages/shared'
+export * from '../../../packages/spatial'
+export * from '../../../packages/algorithms'
+
+export const useApp = defineStore('app', () => {
+  const route = useRoute(),
+    router = useRouter(),
+    toast = useToast()
+  const role = computed(() => (route.meta.role || 'student') as Role),
+    page = computed(() => route.meta.page as Page)
+  const internal = computed(() => ['staff', 'admin'].includes(role.value))
+  const user = ref<User | null>(null),
+    key = ref(''),
+    connected = ref(false),
+    pending = ref(false)
+  const now = ref(Date.now()),
+    serverOffset = ref(0)
+  const emptyState = (): Overview => ({
+    closed: [],
+    slots: [],
+    faults: [],
+    shelves: [],
+    jobs: [],
+    notices: [],
+    emergency: null,
+    lifts: initialLifts(),
+    revision: 0,
+  })
+  const state = shallowRef<Overview>(emptyState())
+  const count = ref<Record<string, number>>({})
+  const logged = computed(
+    () => role.value === 'kiosk' || (!!key.value && user.value?.role === role.value),
+  )
+  function restore() {
+    const v = sessionStorage.getItem('ls.' + role.value)
+    user.value = null
+    key.value = ''
+    if (v && role.value !== 'kiosk') {
+      const data = JSON.parse(v)
+      user.value = data.user
+      key.value = data.token
+    }
+    resetSync()
+    state.value = emptyState()
+  }
+  function say(detail: string, error = false) {
+    toast.add({ severity: error ? 'error' : 'success', summary: detail, life: error ? 4600 : 2400 })
+  }
+  async function api<T = unknown>(path: string, data?: unknown, access = key.value): Promise<T> {
+    const headers: Record<string, string> = {}
+    if (access) headers.Authorization = 'Bearer ' + access
+    const form = data instanceof FormData
+    if (data !== undefined) {
+      if (!form) headers['Content-Type'] = 'application/json'
+      headers['Idempotency-Key'] =
+        crypto.randomUUID?.() ??
+        Array.from(crypto.getRandomValues(new Uint8Array(16)))
+          .map((v) => v.toString(16).padStart(2, '0'))
+          .join('')
+    }
+    const response = await fetch('/api/' + path, {
+      headers,
+      method: data === undefined ? 'GET' : 'POST',
+      body: form ? data : JSON.stringify(data),
+    })
+    if (!response.ok) {
+      if (response.status === 401 && key.value && access === key.value) {
+        sessionStorage.removeItem('ls.' + role.value)
+        restore()
+      }
+      throw new Error((await response.json().catch(() => ({}))).message || '访问失败，请稍后重试')
+    }
+    return response.headers.get('content-type')?.startsWith('image/')
+      ? ((await response.blob()) as T)
+      : response.json()
+  }
+  function error(e: unknown) {
+    say(e instanceof Error ? e.message : '请求失败，请检查网络', true)
+  }
+  async function act(path: string, data: unknown, message = '操作成功', done?: (result: any) => void) {
+    if (pending.value) return false
+    pending.value = true
+    try {
+      const result = await api(path, data)
+      if (message) say(message)
+      done?.(result)
+      if (!connected.value) sync(['connected'])
+      return true
+    } catch (e) {
+      error(e)
+      return false
+    } finally {
+      pending.value = false
+    }
+  }
+  async function login(id: string, password: string) {
+    pending.value = true
+    try {
+      const result = await api<{ token: string; user: User }>('login', { id, password }, '')
+      sessionStorage.setItem('ls.' + result.user.role, JSON.stringify(result))
+      if (role.value !== result.user.role) await router.push('/' + result.user.role)
+      restore()
+      sync(['connected'])
+    } catch (e) {
+      error(e)
+    } finally {
+      pending.value = false
+    }
+  }
+  async function logout() {
+    await api('logout', {}).catch(() => {})
+    sessionStorage.removeItem('ls.' + role.value)
+    restore()
+  }
+  function link(p: Page, query: Record<string, string> = {}) {
+    return { path: '/' + role.value + '/' + p, query }
+  }
+  function locate(id: string, route = false, tier?: number) {
+    return router.push(
+      link('map', { id, ...(route ? { route: '1' } : {}), ...(tier ? { tier: String(tier) } : {}) }),
+    )
+  }
+  // Serialize reads per session. Topics arriving during a slow request stay queued.
+  let epoch = 0,
+    reading = false,
+    retry: number | undefined,
+    backoff = 1200
+  let socket: WebSocket | undefined, reconnect: number | undefined, flush: number | undefined
+  const events = new Set<string>(),
+    dirty = new Set<OverviewTopic>()
+  function resetSync() {
+    epoch++
+    reading = false
+    events.clear()
+    dirty.clear()
+    window.clearTimeout(retry)
+    retry = undefined
+    backoff = 1200
+  }
+  function needed() {
+    const map = page.value === 'map',
+      study = page.value === 'study',
+      escape = page.value === 'escape'
+    return overviewTopics.filter(
+      (t) =>
+        t === 'news' ||
+        t === 'map' ||
+        (map && (t !== 'staff' || internal.value)) ||
+        (study && t === 'study') ||
+        (escape && t === 'lifts'),
+    )
+  }
+  async function refresh(topics?: string[]) {
+    if (!logged.value) return
+    for (const t of needed()) if (!topics || topics.includes('all') || topics.includes(t)) dirty.add(t)
+    if (reading || !dirty.size || retry !== undefined) return
+    const session = epoch,
+      from = role.value
+    reading = true
+    const requested = [...dirty]
+    dirty.clear()
+    try {
+      const started = Date.now()
+      const patch = await api<OverviewPatch>('overview?topics=' + requested.join(','))
+      if (session === epoch && from === role.value && logged.value) {
+        if (patch.traffic) serverOffset.value = Math.round(patch.traffic.at - (Date.now() + started) / 2)
+        state.value = { ...state.value, ...patch }
+        backoff = 1200
+      }
+    } catch (e) {
+      if (session === epoch && logged.value) {
+        if (backoff === 1200) error(e)
+        retry = window.setTimeout(() => {
+          retry = undefined
+          void refresh()
+        }, backoff)
+        backoff = Math.min(20000, backoff * 2)
+      }
+    } finally {
+      if (session === epoch) {
+        reading = false
+        if (dirty.size) void refresh([])
+      }
+    }
+  }
+  function sync(topics: string[]) {
+    for (const t of topics) events.add(t)
+    if (flush !== undefined) return
+    flush = window.setTimeout(() => {
+      flush = undefined
+      if (!logged.value) {
+        events.clear()
+        return
+      }
+      if (events.has('connected')) events.add('all')
+      void refresh([...events])
+      for (const t of events) count.value[t] = (count.value[t] || 0) + 1
+      events.clear()
+    }, 150)
+  }
+  function start() {
+    const ws = new WebSocket(
+      (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
+    )
+    socket = ws
+    ws.onopen = () => {
+      if (socket === ws) connected.value = true
+    }
+    ws.onmessage = (e) => {
+      if (socket === ws) sync(JSON.parse(e.data).topics)
+    }
+    ws.onclose = () => {
+      if (socket === ws) {
+        connected.value = false
+        reconnect = window.setTimeout(start, 3000)
+      }
+    }
+  }
+  function stop() {
+    window.clearTimeout(reconnect)
+    window.clearTimeout(flush)
+    resetSync()
+    const ws = socket
+    socket = undefined
+    connected.value = false
+    ws?.close()
+  }
+  function stamp(...topics: string[]) {
+    return [...topics, 'all'].reduce((n, t) => n + (count.value[t] || 0), 0)
+  }
+  return {
+    role,
+    page,
+    user,
+    internal,
+    logged,
+    connected,
+    state,
+    serverOffset,
+    now,
+    pending,
+    api,
+    act,
+    login,
+    logout,
+    restore,
+    start,
+    stop,
+    refresh,
+    stamp,
+    link,
+    locate,
+    say,
+    error,
+  }
+})

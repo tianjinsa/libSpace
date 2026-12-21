@@ -1,0 +1,30 @@
+[Unit]
+Description=LibSpace API and scheduler
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+Type=simple
+User=libspace
+Group=libspace
+WorkingDirectory=/opt/libspace/current
+ExecStart=/usr/bin/node --env-file=/etc/libspace/libspace.env --max-old-space-size=144 /opt/libspace/current/apps/server/dist/index.js
+StateDirectory=libspace
+StateDirectoryMode=0750
+UMask=0027
+Restart=on-failure
+RestartSec=8
+TimeoutStopSec=25
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/libspace
+MemoryHigh=235M
+MemoryMax=280M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

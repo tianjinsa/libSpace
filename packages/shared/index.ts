@@ -1,0 +1,342 @@
+export type Role = 'admin' | 'staff' | 'student' | 'kiosk'
+export const roles: Record<Role, string> = {
+  admin: '运营中心',
+  staff: '后勤工作台',
+  student: '学生服务',
+  kiosk: '公共服务',
+}
+export type User = { id: string; name: string; role: Role; skills: string; duty: string; bot: number }
+export const minute = 60_000,
+  day = 1440 * minute
+export const bookingStep = 15 * minute
+export const bookingWindow = 7 * day
+// LibSpace uses the library's calendar day even if the server or reader is in a different time zone.
+export const libraryOffset = 480 * minute
+export const libraryDay = (t: number) => Math.floor((t + libraryOffset) / day) * day - libraryOffset
+export function bookingBounds(now: number) {
+  return {
+    first: Math.ceil(now / bookingStep) * bookingStep,
+    last: libraryDay(now) + bookingWindow + day - bookingStep,
+  }
+}
+export const problemKinds = [
+  '供电',
+  '网络',
+  '照明',
+  '空调',
+  '卫生',
+  '噪声',
+  '家具',
+  '多媒体',
+  '电梯',
+  '其他',
+]
+export const taskKinds = [
+  '维修',
+  '保洁',
+  '巡检',
+  '上架',
+  '补货',
+  '取书',
+  '盘点',
+  '迁移',
+  '图书修复',
+  '闭馆检查',
+  '备品领取',
+  '临时任务',
+]
+export type TaskState =
+  | '待分配'
+  | '待接收'
+  | '待执行'
+  | '执行中'
+  | '已暂停'
+  | '等待备品'
+  | '等待协助'
+  | '等待转派'
+  | '已完成'
+  | '已取消'
+export const transitions: Partial<Record<TaskState, Record<string, TaskState>>> = {
+  待接收: { 接收: '待执行', 申请转派: '等待转派' },
+  待执行: { 开始: '执行中', 申请转派: '等待转派' },
+  执行中: {
+    暂停: '已暂停',
+    完成: '已完成',
+    申请备品: '等待备品',
+    申请协助: '等待协助',
+    申请转派: '等待转派',
+  },
+  已暂停: { 继续: '执行中', 申请转派: '等待转派' },
+  等待协助: { 继续: '执行中', 申请转派: '等待转派' },
+}
+export const bookingStates = ['已预约', '已签到', '已完成', '已取消', '未到', '系统取消'] as const
+export type Booking = {
+  id: string
+  userId: string
+  target: string
+  starts: number
+  ends: number
+  people: number
+  status: (typeof bookingStates)[number]
+  checked: number | null
+  late: number
+  reason: string
+  created: number
+}
+export function bookingStatus(b: Pick<Booking, 'starts' | 'status'>, now = Date.now()) {
+  if (b.status === '已预约' && now >= b.starts - 15 * minute) return '待签到'
+  if (b.status === '已签到' && now >= b.starts) return '使用中'
+  return b.status
+}
+export interface Policy {
+  period: number
+  threshold: number
+  warning: number
+  banDays: number
+}
+export const readerLimit = 3200
+export const readerPresets: Record<string, { pool: number; occupancy: number; steps: number }> = {
+  普通工作日: { pool: 1400, occupancy: 0.52, steps: 4 },
+  考试周: { pool: 2400, occupancy: 0.82, steps: 8 },
+  高借阅需求: { pool: 1100, occupancy: 0.38, steps: 3 },
+  集中维修: { pool: 850, occupancy: 0.29, steps: 3 },
+}
+export type Visit = { at: number; target: string; kind: 'in' | 'out' | 'visit' | 'break'; via?: string }
+export type Traffic = { running: boolean; visits: Visit[]; at: number }
+export type Control = {
+  mode: string
+  running: boolean
+  speed: number
+  events: number
+  seed: number
+  population: number
+  attempts?: number
+  completed?: number
+  nextArrival?: number
+  nextTrip?: number
+}
+export type Emergency = { text: string; blocked: string[] }
+export const liftCodes = ['EL01', 'EL02', 'EL03'] as const
+export type LiftCode = (typeof liftCodes)[number]
+export type Lift = {
+  floor: string
+  people: number
+  direction: '停靠' | '上行' | '下行'
+  door: '开' | '关'
+  trip?: { to: string; start: number; end: number }
+  nextAt?: number
+  openingAt?: number
+}
+export const levelOf = (floor: string) => (floor === 'B01' ? 0 : Number(floor.slice(1)))
+export const floorAt = (level: number) => (level < 0.5 ? 'B01' : 'F0' + Math.round(level))
+export const liftDoorTime = 1050
+export const liftSettleTime = 400
+export function liftPose(car: Lift, now: number) {
+  const { trip } = car
+  const start = levelOf(car.floor)
+  const ease = (k: number) => {
+    const x = Math.min(1, Math.max(0, k))
+    return x * x * (3 - 2 * x)
+  }
+  if (!trip) {
+    const open =
+      car.door === '关'
+        ? 0
+        : car.openingAt === undefined
+          ? 1
+          : ease((now - car.openingAt) / liftDoorTime)
+    const moving = car.door === '开' && open < 1
+    return {
+      level: start,
+      floor: car.floor,
+      open,
+      phase: moving ? '开门中' : open ? '开门停靠' : '关门停靠',
+      moving,
+    }
+  }
+  const shut = trip.start + liftDoorTime,
+    unlock = trip.end - liftDoorTime
+  const buffer = Math.min(liftSettleTime, (unlock - shut) / 4)
+  const leave = shut + buffer,
+    arrive = unlock - buffer
+  // The landing interlock must use exact levels, never a rounded floor label.
+  const t = ease((now - leave) / (arrive - leave))
+  const level = start + (levelOf(trip.to) - start) * t
+  const open =
+    now < shut
+      ? 1 - ease((now - trip.start) / liftDoorTime)
+      : now >= unlock
+        ? ease((now - unlock) / liftDoorTime)
+        : 0
+  const phase =
+    now < trip.start
+      ? '开门停靠'
+      : now < shut
+        ? '关门中'
+        : now < leave
+          ? '准备出发'
+          : now < arrive
+            ? car.direction
+            : now < unlock
+              ? '平层停稳'
+              : now < trip.end
+                ? '开门中'
+                : '开门停靠'
+  return { level, floor: floorAt(level), open, phase, moving: now < trip.end }
+}
+
+export function landingPose(pose: ReturnType<typeof liftPose>, floor: string, disabled = false) {
+  const relative = pose.level - levelOf(floor)
+  const docked = !disabled && relative === 0 && pose.phase !== '上行' && pose.phase !== '下行'
+  return { relative, docked, open: docked ? pose.open : 0 }
+}
+export type LiftStates = Record<LiftCode, Lift>
+export function initialLifts(): LiftStates {
+  const parked = (floor: string): Lift => ({ floor, people: 0, direction: '停靠', door: '开' })
+  return { EL01: parked('F01'), EL02: parked('F03'), EL03: parked('F06') }
+}
+export type World = {
+  revision: number
+  emergency: Emergency | null
+  policy: Policy
+  simulation: Control
+  lifts: LiftStates
+}
+export type FloorUsage = {
+  floor: string
+  capacity: number
+  occupied: number
+  reserved: number
+  free: number
+  blocked: number
+  powered: number
+}
+export type Slot = {
+  target: string
+  starts: number
+  ends: number
+  checked: number | null
+  people: number
+}
+export type Issue = {
+  id: string
+  target: string
+  kind: string
+  detail: string
+  status: string
+  blocking: number
+  created: number
+  result?: string
+}
+export type Book = {
+  id: string
+  title: string
+  author: string
+  category: string
+  isbn: string
+  publisher: string
+  summary: string
+  shelf: string | null
+  tier: number
+  span: number
+  allocated: number
+  total: number
+  available: number
+  storage: number
+  incoming: number
+  borrowed: number
+  pending: number
+  held: number
+  damaged: number
+}
+export type Task = {
+  id: string
+  simulated: number
+  kind: string
+  target: string
+  detail: string
+  assignee: string | null
+  status: TaskState
+  created: number
+  changed: number
+  priority: number
+  due: number
+  weight: number
+  planned: number
+  actual: number | null
+  report: string
+  issueId: string | null
+  bookId: string | null
+  copyId: string | null
+  requester: string | null
+  version: number
+  lastAction?: string
+  bookTitle?: string
+}
+export type Supply = { id: string; name: string; qty: number; warn: number; location: string }
+export type Claim = {
+  id: string
+  taskId: string
+  supplyId: string
+  qty: number
+  status: string
+  userId: string
+  created: number
+}
+export type Notice = { id: string; body: string; created: number; recipient: string | null }
+export const overviewTopics = ['map', 'lifts', 'study', 'books', 'staff', 'news', 'traffic'] as const
+export type OverviewTopic = (typeof overviewTopics)[number]
+export type OverviewPatch = Pick<Overview, 'revision'> & Partial<Overview>
+export type Overview = {
+  traffic?: Traffic
+  revision: number
+  emergency: Emergency | null
+  lifts: LiftStates
+  closed: string[]
+  faults: Pick<Issue, 'target' | 'kind' | 'blocking'>[]
+  slots: Slot[]
+  shelves: { shelf: string; allocated: number; available: number; tiers?: number[] }[]
+  jobs: { target: string; count: number }[]
+  notices: Notice[]
+}
+export type Loan = {
+  id: string
+  copyId: string
+  title: string
+  created: number
+  returned: number | null
+  due: number
+  bookId: string
+}
+export type StudentInfo = {
+  id: string
+  name: string
+  banUntil: number
+  missed: number
+  normal: number
+  late: number
+  cancelled: number
+  warning: number
+  threshold: number
+  period: number
+}
+export type Personal = {
+  stats: StudentInfo
+  loans: Loan[]
+  bookings: Booking[]
+  issues: Issue[]
+  holds: { id: string; title: string; status: string; copyId: string }[]
+}
+export type ShelfAllocation = Pick<Book, 'id' | 'shelf' | 'tier' | 'span' | 'allocated'>
+export const hour = 60 * minute
+export const pickup = 'F01-SV002'
+export const terminal = 'F01-K01'
+export const formatTime = (t: number) =>
+  new Date(t).toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })

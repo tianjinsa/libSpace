@@ -1,0 +1,122 @@
+<script setup lang="ts">
+import { ref, reactive, watch } from 'vue'
+import DatePicker from 'primevue/datepicker'
+import { useApp, floors, places, isFixture, taskKinds, skillFor } from '../store'
+import { useWork } from './data'
+const props = defineProps<{ target?: string }>()
+const emit = defineEmits<{ created: []; close: [] }>()
+const a = useApp()
+const { info } = useWork(undefined, 'team')
+const categories = taskKinds.filter((k) => !['上架', '取书', '迁移', '补货', '图书修复'].includes(k))
+const create = reactive({
+  target: props.target || 'F01-SV001',
+  kind: '巡检',
+  detail: '',
+  planned: 1,
+  weight: 1,
+  priority: 2,
+  assignee: undefined as string | undefined,
+})
+const due = ref<Date | null>(null)
+const options = [
+  { id: 'ALL', label: '全馆' },
+  ...floors.map((p) => ({ id: p.id, label: p.id + ' · ' + p.name })),
+  ...places
+    .filter((p) => !isFixture(p) && p.kind !== 'door')
+    .map((p) => ({ id: p.id, label: p.id + ' · ' + p.name })),
+]
+const workersFor = (kind: string) =>
+  info.value.workers.filter((w) => !w.bot && w.skills.split(',').includes(skillFor(kind)))
+
+watch(
+  () => create.kind,
+  () => (create.assignee = undefined),
+)
+async function submitNew() {
+  if (
+    await a.act(
+      'task',
+      { ...create, assignee: create.assignee || undefined, due: due.value?.getTime() },
+      '已创建任务',
+    )
+  ) {
+    emit('created')
+    emit('close')
+  }
+}
+</script>
+<template>
+  <Dialog :visible="true" @update:visible="emit('close')" header="新建后勤任务" modal>
+    <form class="form" @submit.prevent="submitNew">
+      <label
+        >关联位置<Select
+          v-model="create.target"
+          :options="options"
+          filter
+          option-label="label"
+          option-value="id"
+          :virtual-scroller-options="{ itemSize: 40 }"
+      /></label>
+      <div class="two">
+        <label>任务类型<Select v-model="create.kind" :options="categories" /></label>
+        <label
+          >优先级<Select
+            v-model="create.priority"
+            :options="[
+              { n: 1, l: '低' },
+              { n: 2, l: '普通' },
+              { n: 3, l: '紧急' },
+            ]"
+            option-label="l"
+            option-value="n"
+        /></label>
+      </div>
+      <label
+        >执行要求<Textarea
+          v-model="create.detail"
+          required
+          maxlength="450"
+          rows="3"
+          placeholder="说明处理范围、要求与注意事项"
+      /></label>
+      <div class="two">
+        <label
+          >计划数量<InputNumber
+            v-model="create.planned"
+            show-buttons
+            :min="1"
+            :max="200"
+            :allow-empty="false"
+        /></label>
+        <label
+          >预计工作量（点）<InputNumber
+            v-model="create.weight"
+            show-buttons
+            :min="1"
+            :max="12"
+            :allow-empty="false"
+        /></label>
+      </div>
+      <label
+        >截止时间<DatePicker
+          v-model="due"
+          :min-date="new Date()"
+          show-time
+          hour-format="24"
+          date-format="mm-dd"
+          show-button-bar
+          placeholder="默认 24 小时，紧急任务 2 小时"
+      /></label>
+      <label
+        >负责人<Select
+          v-model="create.assignee"
+          :options="workersFor(create.kind)"
+          option-label="name"
+          option-value="id"
+          show-clear
+          placeholder="按能力、状态与负载自动分配"
+      /></label>
+      <Button type="submit" :loading="a.pending">创建任务</Button>
+    </form>
+  </Dialog>
+</template>

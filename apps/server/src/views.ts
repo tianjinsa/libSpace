@@ -1,0 +1,227 @@
+import { traffic } from './traffic'
+import type { Conn } from './db'
+import { one, rows } from './db'
+import type {
+  World,
+  Overview,
+  OverviewPatch,
+  OverviewTopic,
+  FloorUsage,
+  User,
+  Booking,
+  Loan,
+  Personal,
+  Issue,
+} from '../../../packages/shared'
+import { day, overviewTopics } from '../../../packages/shared'
+import {
+  visible,
+  liftCode,
+  levels,
+  tierCapacity,
+  publicShelves,
+  internalShelves,
+  resources,
+} from '../../../packages/spatial'
+import { effects } from '../../../packages/algorithms'
+import { availability } from './context'
+import { active, statistics } from './study'
+import { unfinished, workers } from './dispatch'
+
+// Public inventory can be shared by readers of the same committed snapshot only.
+// Holding one promise also coalesces simultaneous requests after a return or a move.
+let inventory: { revision: number; pending: Promise<Overview['shelves']> } | undefined
+const tierSums = Array.from(
+  { length: levels },
+  (_, i) =>
+    `SUM(IF(tier<=${i + 1} AND tier+span>${i + 1},GREATEST(0,LEAST(${tierCapacity},n-(${i + 1}-tier)*${tierCapacity})),0))`,
+).join(',')
+async function shelfCounts(c: Conn, revision: number) {
+  if (inventory?.revision === revision) return inventory.pending
+  const pending = rows<Overview['shelves'][number]>(
+    c,
+    `SELECT shelf,SUM(allocated) allocated,SUM(n) available,JSON_ARRAY(${tierSums}) tiers
+ FROM (SELECT b.id,b.shelf,b.allocated,b.tier,b.span,COUNT(c.id) n
+ FROM ls_book b LEFT JOIN ls_copy c ON c.bookId=b.id AND c.status='公开在架'
+ WHERE b.shelf IS NOT NULL GROUP BY b.id) q GROUP BY shelf`,
+  )
+  inventory = { revision, pending }
+  try {
+    return await pending
+  } catch (e) {
+    if (inventory?.pending === pending) inventory = undefined
+    throw e
+  }
+}
+export async function overview(
+  c: Conn,
+  w: World,
+  user?: User,
+  topics: readonly OverviewTopic[] = overviewTopics,
+): Promise<OverviewPatch> {
+  const internal = user?.role === 'admin' || user?.role === 'staff',
+    now = Date.now()
+  const out: OverviewPatch = { revision: w.revision }
+  if (topics.includes('map')) {
+    const { closed, faults } = await availability(c, w)
+    const publicTargets = (ids: string[]) =>
+      ids.flatMap((id) => {
+        if (visible(id, internal)) return [id]
+        const code = liftCode(id)
+        return code ? [code] : []
+      })
+    out.emergency = w.emergency
+      ? { text: w.emergency.text, blocked: publicTargets(w.emergency.blocked) }
+      : null
+    out.closed = publicTargets(closed)
+    out.faults = faults.flatMap((f) => publicTargets([f.target]).map((target) => ({ ...f, target })))
+  }
+  if (topics.includes('traffic')) out.traffic = traffic(w.simulation.running)
+  if (topics.includes('lifts')) out.lifts = w.lifts
+  if (topics.includes('study'))
+    out.slots = await rows(
+      c,
+      'SELECT target,starts,ends,checked,people FROM ls_booking WHERE ' +
+        active +
+        ' AND ends>? AND starts<? ORDER BY starts',
+      [now, now + 8 * day],
+    )
+  if (topics.includes('books')) {
+    const counts = await shelfCounts(c, w.revision)
+    const lookup = new Map(counts.map((p) => [p.shelf, p]))
+    out.shelves = publicShelves.map(
+      (p) =>
+        lookup.get(p.id) ?? { shelf: p.id, allocated: 0, available: 0, tiers: Array(levels).fill(0) },
+    )
+    if (internal) {
+      const inventory = await rows<{ shelf: string; available: number }>(
+        c,
+        "SELECT location shelf,COUNT(*) available FROM ls_copy WHERE status='内部在库' GROUP BY location",
+      )
+      const map = new Map(inventory.map((x) => [x.shelf, x.available]))
+      for (const p of internalShelves)
+        out.shelves.push({ shelf: p.id, allocated: 0, available: map.get(p.id) ?? 0 })
+    }
+  }
+  if (topics.includes('staff'))
+    out.jobs = internal
+      ? await rows(
+          c,
+          'SELECT target,COUNT(*) count FROM ls_task WHERE ' + unfinished + ' GROUP BY target',
+        )
+      : []
+  if (topics.includes('news'))
+    out.notices = await rows(
+      c,
+      'SELECT id,recipient,body,created FROM ls_notice WHERE recipient IS NULL OR recipient=? ORDER BY created DESC LIMIT 40',
+      [user?.id ?? ''],
+    )
+  return out
+}
+export async function personal(c: Conn, w: World, id: string): Promise<Personal> {
+  const stats = (await statistics(c, w.policy, id))[0]
+  const bookings = await rows<Booking>(
+    c,
+    'SELECT * FROM ls_booking WHERE userId=? ORDER BY (' + active + ') DESC,created DESC LIMIT 100',
+    [id],
+  )
+  const loans = await rows<Loan>(
+    c,
+    'SELECT l.*,b.title,b.id bookId FROM ls_loan l JOIN ls_copy cp ON l.copyId=cp.id JOIN ls_book b ON b.id=cp.bookId WHERE l.userId=? ORDER BY returned IS NULL DESC,l.created DESC LIMIT 100',
+    [id],
+  )
+  const issues = await rows<Issue>(
+    c,
+    'SELECT * FROM ls_issue WHERE userId=? ORDER BY created DESC LIMIT 100',
+    [id],
+  )
+  const holds = await rows<Personal['holds'][number]>(
+    c,
+    "SELECT b.id,b.title,c.id copyId,IF(c.status='待领取','待领取','正在取书') status FROM ls_copy c JOIN ls_book b ON b.id=c.bookId WHERE c.reservedFor=?",
+    [id],
+  )
+  return { stats, bookings, loans, issues, holds }
+}
+export async function analytics(c: Conn, w: World) {
+  const now = Date.now()
+  const groups = async (table: string, column: string, where = '1=1', args: unknown[] = []) =>
+    rows<{ name: string; value: number }>(
+      c,
+      'SELECT ?? name,COUNT(*) value FROM ?? WHERE ' + where + ' GROUP BY ?? ORDER BY value DESC',
+      [column, 'ls_' + table, ...args, column],
+    )
+  const books = await groups('copy', 'status')
+  const bookings = await groups('booking', 'status')
+  const tasks = await groups('task', 'status')
+  const issues = await groups('issue', 'kind', "status<>'已解决'")
+  const hot = await rows(
+    c,
+    'SELECT b.title name,COUNT(*) value,b.shelf FROM ls_loan l JOIN ls_copy cp ON cp.id=l.copyId JOIN ls_book b ON b.id=cp.bookId GROUP BY b.id ORDER BY value DESC LIMIT 8',
+  )
+  const service = await one(
+    c,
+    `SELECT (SELECT COUNT(*) FROM ls_user WHERE banUntil>?) restricted,
+ (SELECT COUNT(*) FROM ls_supply WHERE qty<=warn) low,
+ (SELECT COALESCE(ROUND(AVG(changed-created)/60000,1),0) FROM ls_task WHERE status='已完成') avgMinutes,
+ (SELECT COUNT(*) FROM ls_booking WHERE status='已签到' AND starts<=? AND ends>?) occupied,
+ (SELECT COUNT(*) FROM ls_booking WHERE late=1) late,
+ (SELECT COALESCE(SUM(allocated),0) FROM ls_book) allocated`,
+    [now, now, now],
+  )
+  const live = await rows<{ target: string; checked: number | null }>(
+    c,
+    'SELECT target,checked FROM ls_booking WHERE ' + active + ' AND starts<=? AND ends>?',
+    [now, now],
+  )
+  const occupied = new Map(live.map((p) => [p.target, p]))
+  const status = await availability(c, w)
+  const usage = new Map<string, FloorUsage>()
+  for (const p of resources) {
+    const row = usage.get(p.floor) ?? {
+      floor: p.floor,
+      capacity: 0,
+      occupied: 0,
+      reserved: 0,
+      free: 0,
+      blocked: 0,
+      powered: 0,
+    }
+    const state = effects(p.id, status)
+    const booking = occupied.get(p.id)
+    row.capacity++
+    if (state.blocked) row.blocked++
+    else if (booking?.checked) row.occupied++
+    else if (booking) row.reserved++
+    else row.free++
+    if (state.power && !state.blocked) row.powered++
+    usage.set(p.floor, row)
+  }
+  const consumption = await rows(
+    c,
+    `SELECT s.name,SUM(IF(m.kind='消耗',m.qty,-m.qty)) value FROM ls_movement m
+ JOIN ls_supply s ON s.id=m.supplyId WHERE m.kind IN ('消耗','撤销消耗') GROUP BY s.id HAVING value>0 ORDER BY value DESC`,
+  )
+  const genres = await rows(
+    c,
+    `SELECT b.category name,COUNT(*) value FROM ls_loan l JOIN ls_copy c ON c.id=l.copyId
+ JOIN ls_book b ON b.id=c.bookId GROUP BY b.category ORDER BY value DESC LIMIT 8`,
+  )
+  const bySource = await rows(
+    c,
+    `SELECT IF(simulated,'仿真任务','人工任务') name,COUNT(*) value FROM ls_task
+ WHERE ${unfinished} GROUP BY simulated`,
+  )
+  return {
+    books,
+    bookings,
+    tasks,
+    issues,
+    hot,
+    service,
+    workers: await workers(c),
+    usage: [...usage.values()],
+    consumption,
+    genres,
+    bySource,
+  }
+}

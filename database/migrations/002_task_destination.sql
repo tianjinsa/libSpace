@@ -1,0 +1,1 @@
+ALTER TABLE ls_task ADD COLUMN destTier TINYINT NULL;
