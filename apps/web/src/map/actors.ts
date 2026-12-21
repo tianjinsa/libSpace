@@ -125,15 +125,17 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       part(side * 0.79, -Math.sin(a) * 1.16 + 0.12, height - 0.73, 0.34, 0.39, 0.38, skin, true)
     }
   }
-  function walker(p: Walker) {
+  function walker(p: Walker, frame: Motion, floor: string) {
+    const car = p.cabin ? frame.cars.find((c) => c.code === p.cabin) : undefined
     human(
       p.x,
       p.y,
-      0.02,
+      (car ? storeyHeight * car.relative : p.height) + 0.04,
       p.angle,
       p.seed,
       p.moving ? Math.sin(p.phase) : 0,
-      Math.max(0.025, p.fade) * (0.93 + (p.seed % 7) * 0.017),
+      0.93 + (p.seed % 7) * 0.017,
+      car ? byId.get(floor + '-' + car.code) : undefined,
     )
   }
 
@@ -222,11 +224,6 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       0.095,
       car.disabled ? '#ffc5ad' : door > 0.6 ? '#b0ffe0' : '#e4f2ff',
     )
-    for (let i = 0; i < car.people; i++) {
-      const u = ((i % 4) - 1.5) * 1.85,
-        v = (Math.floor(i / 4) - 1) * 2.17
-      human(q.x + c * u + s * v, q.y + c * v - s * u, y + 0.4, yaw, i + levelOf(p.floor) * 7, 0, 0.95, p)
-    }
     return { p, car, anchor: new T.Vector3(q.x, Math.max(7.8, y + 8.15), q.y) }
   }
   function update(frame: Motion, floor: string, selected: string) {
@@ -235,7 +232,7 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       const p = byId.get(floor + '-' + car.code)!
       return elevator(p, car, p.id === selected)
     })
-    for (const reader of frame.readers) walker(reader)
+    for (const reader of frame.readers) walker(reader, frame, floor)
     for (const m of meshes) {
       for (const a of [m.instanceMatrix, m.instanceColor]) {
         if (!a || !m.count) continue

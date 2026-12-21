@@ -13,7 +13,7 @@ import type {
   Personal,
   Issue,
 } from '../../../packages/shared'
-import { day, overviewTopics } from '../../../packages/shared'
+import { day, overviewTopics, slotKey, type Slot } from '../../../packages/shared'
 import {
   visible,
   liftCode,
@@ -53,11 +53,52 @@ async function shelfCounts(c: Conn, revision: number) {
     throw e
   }
 }
+// A cursor is only valid in this process and within the retained change set.
+// A restart, old snapshot, or large turnover falls back to a complete calendar.
+let slotVersion = Date.now() * 1000,
+  slotFloor = slotVersion,
+  lastRevision = -1
+let indexed = new Map<string, Slot>()
+const changes = new Map<string, number>()
+function slotPatch(slots: Slot[], revision: number, since?: number) {
+  if (revision < lastRevision) return { slots, slotCursor: 0 }
+  lastRevision = revision
+  const next = new Map(slots.map((s) => [slotKey(s), s]))
+  const touched = new Set<string>()
+  for (const [k, s] of next) {
+    const old = indexed.get(k)
+    if (!old || s.ends !== old.ends || s.checked !== old.checked || s.people !== old.people)
+      touched.add(k)
+  }
+  for (const k of indexed.keys()) if (!next.has(k)) touched.add(k)
+  if (touched.size) {
+    slotVersion++
+    for (const k of touched) changes.set(k, slotVersion)
+    if (changes.size > 4800) {
+      changes.clear()
+      slotFloor = slotVersion
+    }
+  }
+  indexed = next
+  if (since === undefined || since < slotFloor || since > slotVersion)
+    return { slots, slotCursor: slotVersion }
+  const removedSlots: string[] = [],
+    patch: Slot[] = []
+  for (const [k, n] of changes)
+    if (n > since) {
+      const s = next.get(k)
+      if (s) patch.push(s)
+      else removedSlots.push(k)
+    }
+  return { slots: patch, removedSlots, slotCursor: slotVersion }
+}
 export async function overview(
   c: Conn,
   w: World,
   user?: User,
   topics: readonly OverviewTopic[] = overviewTopics,
+  since?: number,
+  slotSince?: number,
 ): Promise<OverviewPatch> {
   const internal = user?.role === 'admin' || user?.role === 'staff',
     now = Date.now()
@@ -76,16 +117,19 @@ export async function overview(
     out.closed = publicTargets(closed)
     out.faults = faults.flatMap((f) => publicTargets([f.target]).map((target) => ({ ...f, target })))
   }
-  if (topics.includes('traffic')) out.traffic = traffic(w.simulation.running)
+  if (topics.includes('traffic'))
+    out.traffic = traffic(w.simulation.running && !w.emergency, w.simulation.movement !== false, since)
   if (topics.includes('lifts')) out.lifts = w.lifts
-  if (topics.includes('study'))
-    out.slots = await rows(
+  if (topics.includes('study')) {
+    const slots = await rows<Slot>(
       c,
       'SELECT target,starts,ends,checked,people FROM ls_booking WHERE ' +
         active +
         ' AND ends>? AND starts<? ORDER BY starts',
       [now, now + 8 * day],
     )
+    Object.assign(out, slotPatch(slots, w.revision, slotSince))
+  }
   if (topics.includes('books')) {
     const counts = await shelfCounts(c, w.revision)
     const lookup = new Map(counts.map((p) => [p.shelf, p]))

@@ -1,7 +1,9 @@
+import { endDueShifts, refreshDuties } from './attendance'
 import { admitReaders } from './admissions'
 import { commitVisits, visit } from './traffic'
 import {
   liftPose,
+  unloadTime,
   levelOf,
   liftDoorTime,
   liftSettleTime,
@@ -12,13 +14,13 @@ import {
   bookingBounds,
   readerPresets,
 } from '../../../packages/shared'
-import type { User, Booking, Loan, Task, World } from '../../../packages/shared'
+import type { User, Loan, Task, World } from '../../../packages/shared'
 import { effects } from '../../../packages/algorithms'
 import { resources, pad, floors } from '../../../packages/spatial'
 import { transaction, world, exec, rows, one, Problem } from './db'
 import { availability, change } from './context'
 import type { Context, Topic } from './context'
-import { checkIn, expire, reserve, release } from './study'
+import { expire, reserve } from './study'
 import { borrow, giveBack } from './books'
 import { reportIssue, operate, processClaim } from './tasks'
 import { assignPending } from './dispatch'
@@ -108,7 +110,7 @@ export async function advanceLifts(ctx: Context, random: () => number) {
   if (!w.simulation.running || w.emergency) return
   const ready = liftCodes.filter((k) => {
     const car = w.lifts[k]
-    return (car.trip?.end ?? car.nextAt ?? 0) <= now
+    return (car.trip ? car.trip.end + (car.people ? unloadTime : 0) : (car.nextAt ?? 0)) <= now
   })
   if (!ready.length) return
   const state = await availability(c, w)
@@ -133,12 +135,15 @@ export async function advanceLifts(ctx: Context, random: () => number) {
       car.nextAt = now + 2300 + Math.floor(random() * 2100)
       car.direction = '停靠'
       car.door = '开'
-      car.people = Math.floor(random() * 13)
+      car.people = 0
     } else {
       const other = stops.filter((f) => f.id !== car.floor)
       if (!other.length) continue
       const lobby = other.find((f) => f.id === 'F01')
-      const to = lobby && random() < 0.35 ? lobby.id : other[Math.floor(random() * other.length)].id
+      const publicStops = other.filter((f) => f.id >= 'F02' && f.id <= 'F07')
+      const choices = publicStops.length && random() < 0.9 ? publicStops : other
+      const to = lobby ? lobby.id : choices[Math.floor(random() * choices.length)].id
+      car.people = 0
       const delta = levelOf(to) - levelOf(car.floor)
       car.direction = delta > 0 ? '上行' : '下行'
       car.door = '关'
@@ -159,6 +164,7 @@ export function parkLifts(w: World, now: number) {
   for (const code of liftCodes) {
     const car = w.lifts[code]
     car.floor = liftPose(car, now).floor
+    car.people = 0
     delete car.trip
     delete car.nextAt
     delete car.openingAt
@@ -237,50 +243,37 @@ async function event(ctx: Context) {
     await borrow(student, book)
     const location = await one<{ shelf: string }>(c, 'SELECT shelf FROM ls_book WHERE id=?', [book])
     if (location?.shelf) visit(ctx, location.shelf, 'visit')
-  } else if (roll < 0.9) {
-    const p = random() < 0.14 ? pick(rooms) : pick(seats)
-    const start = bookingBounds(now).first
-    const { id } = await reserve(
+  } else {
+    // Independent occasional room/seat reservations, including later dates.
+    if (random() > 0.04) return
+    const p = random() < 0.24 ? pick(rooms) : pick(seats)
+    const { first, last } = bookingBounds(now)
+    const start = first + Math.floor(random() * (1 + (last - first) / bookingStep)) * bookingStep
+    await reserve(
       student,
       p.id,
       start,
       start + (readerPresets[s.mode].steps + Math.floor(random() * 6)) * bookingStep,
-      p.kind === 'room' ? 1 + Math.floor(random() * p.capacity!) : 1,
+      1,
     )
-    if (random() < 0.8) {
-      await checkIn(student, id, '')
-      visit(ctx, p.id, 'in')
-    }
-  } else {
-    const b = await one<Booking>(
-      c,
-      `SELECT b.* FROM ls_booking b JOIN ls_user u ON u.id=b.userId WHERE u.bot=1
-     AND ((b.status='已预约' AND b.starts<? AND b.starts>? AND MOD(CRC32(b.id),3)<>0)
-      OR (b.status='已签到' AND b.starts<?)) ORDER BY b.starts LIMIT 1`,
-      [now - minute, now - 30 * minute, now - (exam ? 90 : 40) * minute],
-    )
-    if (b) {
-      const actor = { ...ctx, user: bot(b.userId) }
-      if (b.status === '已预约') {
-        await checkIn(actor, b.id, '')
-        visit(ctx, b.target, 'in')
-      } else {
-        await release(actor, b.id)
-        visit(ctx, b.target, 'out')
-      }
-    }
   }
 }
 export async function configure(ctx: Context, config: Partial<World['simulation']>) {
   const s = ctx.w.simulation
   const starting = config.running && !s.running
+  const reset =
+    starting ||
+    !config.running ||
+    (config.movement !== undefined && config.movement !== (s.movement !== false))
   Object.assign(s, config)
+  s.nextPlan = 0
   s.nextArrival = 0
   s.nextTrip = 0
   if (starting) {
     await assignPending(ctx, true)
     for (const [i, code] of liftCodes.entries()) {
       const car = ctx.w.lifts[code]
+      car.people = 0
       car.door = '开'
       car.direction = '停靠'
       car.openingAt = ctx.now + 200
@@ -288,12 +281,16 @@ export async function configure(ctx: Context, config: Partial<World['simulation'
     }
   }
   if (!s.running) parkLifts(ctx.w, ctx.now)
-  change(ctx, 'sim', 'lifts', 'traffic', 'staff')
+  if (reset) {
+    change(ctx, 'traffic')
+  }
+  change(ctx, 'sim', 'lifts', 'staff')
 }
 export type Publish = (topics: Topic[], revision: number) => void
 export async function persist(ctx: Context) {
   const { c, w, topics } = ctx
   if (!topics.size) return
+  await refreshDuties(ctx)
   if (topics.has('map') && liftCodes.some((code) => w.lifts[code].trip)) {
     const status = await availability(c, w)
     for (const code of liftCodes) {
@@ -320,6 +317,7 @@ export async function persist(ctx: Context) {
 export function scheduler(publish: Publish, onError: (err: unknown) => void) {
   let timer: ReturnType<typeof setTimeout>,
     stopped = false,
+    lastAttendance = 0,
     lastMaintenance = 0,
     lastCleanup = 0
   let delay = 1000
@@ -330,6 +328,10 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
         const now = Date.now(),
           ctx: Context = { c, w, now, user: system, topics: new Set(), visits: [] }
         const s = w.simulation
+        if (now - lastAttendance >= 1500) {
+          await endDueShifts(ctx)
+          lastAttendance = now
+        }
         if (now - lastMaintenance >= 10000) {
           const r = await one<{ heartbeat: number }>(c, 'SELECT heartbeat FROM ls_world WHERE id=1')
           await expire(ctx, r.heartbeat)
@@ -337,6 +339,7 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
           lastMaintenance = now
         }
         if (now - lastCleanup >= hourMs) {
+          await exec(c, 'DELETE FROM ls_machine_pass WHERE expires<? LIMIT 1000', [now])
           await exec(c, 'DELETE FROM ls_session WHERE expires<? LIMIT 1000', [now])
           await exec(c, 'DELETE FROM ls_action WHERE created<? LIMIT 1000', [now - day])
           await exec(c, 'DELETE FROM ls_notice WHERE created<? AND recipient IS NOT NULL LIMIT 1000', [

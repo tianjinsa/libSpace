@@ -40,6 +40,9 @@ async function seed(reset: boolean) {
   await transaction(async (c) => {
     if (reset)
       for (const name of [
+        'schedule',
+        'shift',
+        'machine_pass',
         'movement',
         'claim',
         'supply',
@@ -120,7 +123,14 @@ async function seed(reset: boolean) {
       ['librarian', '许老师', 'staff', '图书,巡检'],
       ['cleaner', '赵师傅', 'staff', '保洁,巡检'],
     ]) {
-      await insert(c, 'user', { id, name, role, skills, passhash: await password(secret) })
+      await insert(c, 'user', {
+        id,
+        name,
+        role,
+        skills,
+        duty: role === 'staff' ? '下班' : '空闲',
+        passhash: await password(secret),
+      })
     }
     await exec(c, 'INSERT INTO ls_user (id,name,role,bot,skills,duty) VALUES ?', [
       [

@@ -2,7 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
-import { initialLifts, overviewTopics } from '../../../packages/shared'
+import { initialLifts, overviewTopics, slotKey } from '../../../packages/shared'
 import type { Overview, OverviewTopic, OverviewPatch, Role, User } from '../../../packages/shared'
 import type { Page } from './router'
 export * from '../../../packages/shared'
@@ -120,11 +120,16 @@ export const useApp = defineStore('app', () => {
     restore()
   }
   function link(p: Page, query: Record<string, string> = {}) {
+    if (p === 'map') {
+      const from = page.value === 'map' ? route.query.from : page.value
+      if (from === 'study' || from === 'records') query = { ...query, from }
+    }
     return { path: '/' + role.value + '/' + p, query }
   }
-  function locate(id: string, route = false, tier?: number) {
-    return router.push(
-      link('map', { id, ...(route ? { route: '1' } : {}), ...(tier ? { tier: String(tier) } : {}) }),
+  function locate(id: string, showRoute = false, tier?: number) {
+    const openMap = page.value === 'map' && route.query.from ? router.replace : router.push
+    return openMap(
+      link('map', { id, ...(showRoute ? { route: '1' } : {}), ...(tier ? { tier: String(tier) } : {}) }),
     )
   }
   // Serialize reads per session. Topics arriving during a slow request stay queued.
@@ -168,9 +173,31 @@ export const useApp = defineStore('app', () => {
     dirty.clear()
     try {
       const started = Date.now()
-      const patch = await api<OverviewPatch>('overview?topics=' + requested.join(','))
+      const last = state.value.traffic
+      const cursor = last && requested.includes('traffic') ? '&since=' + last.cursor : ''
+      const slotCursor =
+        state.value.slotCursor && requested.includes('study')
+          ? '&slotSince=' + state.value.slotCursor
+          : ''
+      const patch = await api<OverviewPatch>(
+        'overview?topics=' + requested.join(',') + cursor + slotCursor,
+      )
       if (session === epoch && from === role.value && logged.value) {
-        if (patch.traffic) serverOffset.value = Math.round(patch.traffic.at - (Date.now() + started) / 2)
+        if (patch.slots && patch.removedSlots) {
+          const merged = new Map(state.value.slots.map((s) => [slotKey(s), s]))
+          for (const id of patch.removedSlots) merged.delete(id)
+          for (const s of patch.slots) merged.set(slotKey(s), s)
+          patch.slots = [...merged.values()].sort((a, b) => a.starts - b.starts)
+          delete patch.removedSlots
+        }
+        if (patch.traffic) {
+          const t = patch.traffic
+          serverOffset.value = Math.round(t.at - (Date.now() + started) / 2)
+          if (t.delta && last)
+            t.visits = last.visits
+              .filter((v) => v.end! + (v.kind === 'in' ? 5000 : 0) > t.at)
+              .concat(t.visits)
+        }
         state.value = { ...state.value, ...patch }
         backoff = 1200
       }

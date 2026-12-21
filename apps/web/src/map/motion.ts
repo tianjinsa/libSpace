@@ -1,5 +1,14 @@
 import { watch, onBeforeUnmount } from 'vue'
-import { useApp, liftCodes, liftPose, landingPose, routeBlocks, effects, type LiftCode } from '../store'
+import {
+  useApp,
+  liftCodes,
+  liftLoad,
+  liftPose,
+  landingPose,
+  routeBlocks,
+  effects,
+  type LiftCode,
+} from '../store'
 import type { Scene } from './model'
 import {
   journey,
@@ -30,7 +39,7 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     sleeping = false
   let trips = new Map<string, Journey | null>(),
     closureKey = ''
-  let walkList: { trip: Journey; seat?: string }[] = []
+  let walkList: { trip: Journey; seat?: string; arriving: boolean }[] = []
   const offset = () => app.serverOffset
   function plan() {
     const sc = scene(),
@@ -44,14 +53,19 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     }
     const next = new Map<string, Journey | null>()
     walkList = []
-    if (traffic?.running && !state.emergency && !sc.escape && sc.floor !== 'B01') {
+    if (traffic?.running && traffic.enabled && !state.emergency && !sc.escape && sc.floor !== 'B01') {
       for (const v of traffic.visits) {
-        if ((sc.floor !== 'F01' || v.kind === 'break') && !v.target.startsWith(sc.floor)) continue
+        if (v.kind === 'break' && !v.target.startsWith(sc.floor)) continue
+        if (!v.ride && Number(sc.floor.slice(1)) > Number(v.target.slice(1, 3))) continue
         const k = [v.kind, v.at, v.target, v.via].join(':')
         const trip = trips.has(k) ? trips.get(k)! : journey(v, blocked)
         next.set(k, trip)
         if (trip)
-          walkList.push({ trip, seat: v.kind === 'in' || v.kind === 'break' ? v.target : undefined })
+          walkList.push({
+            trip,
+            arriving: v.kind === 'in',
+            seat: v.kind === 'in' || v.kind === 'break' ? v.target : undefined,
+          })
       }
     }
     trips = next
@@ -76,7 +90,7 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
       return {
         ...pose,
         code,
-        people: lift.people,
+        people: liftLoad(lift, now),
         disabled,
         ...landingPose(pose, sc.floor, disabled),
         direction,
@@ -86,11 +100,28 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     const readers: Walker[] = [],
       away = new Set<string>()
     let running = cars.some((car) => car.moving && !car.disabled)
-    for (const { trip, seat } of walkList) {
-      if (trip.end <= now) continue
+    for (const { trip, seat, arriving } of walkList) {
+      if (trip.end <= now) {
+        // Bridge the last walking frame to the next authoritative check-in.
+        if (
+          arriving &&
+          seat?.startsWith(sc.floor) &&
+          now < trip.end + 5000 &&
+          state.slots.some((s) => s.target === seat && !s.checked && s.starts <= now && s.ends > now)
+        ) {
+          const p = locateWalker(trip, sc.floor, trip.end - 1)
+          if (p) readers.push({ ...p, moving: false })
+          running = true
+        }
+        continue
+      }
       running = true
       if (seat && now >= trip.steps[0].start) away.add(seat)
       const p = locateWalker(trip, sc.floor, now)
+      if (p?.cabin) {
+        const car = cars.find((c) => c.code === p.cabin)
+        if (!car || car.disabled) continue
+      }
       if (p) readers.push(p)
     }
     paint({ cars, readers, away })

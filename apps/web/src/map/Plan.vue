@@ -7,6 +7,7 @@ import { useMotion, shirts, type Motion } from './motion'
 import { useCamera } from './camera'
 import {
   liftCode,
+  readerSeed,
   center,
   byId,
   floorOutline,
@@ -27,12 +28,23 @@ let app: Application | undefined,
   stage: Container,
   observer: ResizeObserver | undefined,
   disposed = false
-let pedestrians: Graphics | undefined
-type CarView = { label: Text; body: Graphics; people: Graphics[]; light: Graphics }
+let pedestrians: Graphics | undefined, seatedLayer: Container | undefined
+const seated = new Map<string, Graphics>()
+let hiddenReaders = new Set<string>()
+function seatVisibility() {
+  // Keep the small-scale status colours and the close-up seat numbers legible.
+  if (seatedLayer) seatedLayer.visible = drawingScale > 0.67 && drawingScale <= 1.75
+}
+type CarView = { label: Text; body: Graphics; light: Graphics }
 const liveCars = new Map<string, CarView>()
 const refreshMotion = useMotion(() => props.scene, animate)
-function animate({ cars, readers }: Motion) {
+function animate({ cars, readers, away }: Motion) {
   if (!app || disposed || !pedestrians) return
+  for (const id of new Set([...hiddenReaders, ...away])) {
+    const mark = seated.get(id)
+    if (mark) mark.visible = !away.has(id)
+  }
+  hiddenReaders = away
   for (const car of cars) {
     const view = liveCars.get(car.code)
     if (!view) continue
@@ -42,13 +54,13 @@ function animate({ cars, readers }: Motion) {
     view.label.alpha = car.disabled ? 1 : 0.38 + 0.62 * Math.abs(Math.cos(Math.PI * car.level))
     view.body.alpha = car.disabled ? 0.25 : 0.47 + 0.53 * at
     view.light.alpha = car.disabled ? 0 : 0.08 + 0.92 * at * car.open
-    for (const [i, person] of view.people.entries()) {
-      person.visible = !car.disabled && i < car.people
-      person.alpha = 0.5 + at * 0.5
-    }
   }
   const people = pedestrians.clear()
   for (const p of readers) {
+    if (p.cabin) {
+      p.fade = Math.max(0, 1 - Math.abs(cars.find((c) => c.code === p.cabin)!.relative))
+      if (!p.fade) continue
+    }
     const x = p.x * U,
       y = p.y * U,
       scale = Math.min(1.88, Math.max(1, 0.48 / drawingScale))
@@ -117,6 +129,7 @@ const cam = useCamera(
   (pose) => {
     if (!app) return
     drawingScale = pose.scale / U
+    seatVisibility()
     stage.position.set(pose.cx, pose.cy)
     stage.pivot.set(pose.x * U, pose.y * U)
     stage.rotation = pose.bearing
@@ -147,6 +160,10 @@ function resize() {
 function draw() {
   if (!app) return
   liveCars.clear()
+  seated.clear()
+  hiddenReaders.clear()
+  seatedLayer = new Container()
+  seatVisibility()
   for (const obj of stage.removeChildren()) obj.destroy({ children: true })
   badges = []
   const sc = props.scene,
@@ -170,6 +187,7 @@ function draw() {
     labels,
     carsLayer,
     detailLayer,
+    seatedLayer,
     seatLayer,
     pedestrians,
     overlay,
@@ -757,6 +775,18 @@ function draw() {
         if (paint === '#22c55e' && sc.layer === '综合状态') paint = p.power ? '#208c83' : '#649b89'
         if (p.design === 'sofa') sofa(p, paint === '#649b89' ? '#80b4a5' : paint)
         else chair(p, paint, status.used)
+        if (status.used && !active && sc.layer === '综合状态') {
+          const m = new Graphics(),
+            mid = center(p),
+            shirt = shirts[readerSeed(p.id) % shirts.length]
+          m.position.set(mid.x * U, mid.y * U)
+          m.rotation = p.rotation - (p.angle * Math.PI) / 180
+          m.roundRect(-6.5, -4, 13, 8, 3.7).fill(shirt)
+          for (const side of [-1, 1]) m.circle(5.4 * side, -4, 1.7).fill('#eeb897')
+          m.circle(0, -1, 4.6).fill('#f1b995').circle(0, 0.35, 4.4).fill('#273047')
+          seatedLayer!.addChild(m)
+          seated.set(id, m)
+        }
         if (active) {
           const angle = (p.angle * Math.PI) / 180,
             back = p.design === 'sofa' ? 1.22 : 0.51
@@ -895,17 +925,7 @@ function draw() {
         light.rotation = (-p.angle * Math.PI) / 180
         if (p.angle === 90) light.position.x = (w - h) * 5
         car.addChild(outer, body, label, name, light)
-        const people = Array.from({ length: 12 }, (_, i) => {
-          const occupant = new Graphics()
-            .circle(0, 0, 4.7)
-            .fill(shirts[i % shirts.length])
-            .circle(0, -1.1, 2.58)
-            .fill('#253545')
-          occupant.position.set(((i % 4) - 1.5) * 16, 3 + (Math.floor(i / 4) - 1) * 11)
-          car.addChild(occupant)
-          return occupant
-        })
-        liveCars.set(code, { body, people, label, light })
+        liveCars.set(code, { body, label, light })
         break
       }
       case 'stair':
@@ -1059,6 +1079,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   liveCars.clear()
+  seated.clear()
   pedestrians = undefined
   observer?.disconnect()
   cancelAnimationFrame(frame)
@@ -1072,15 +1093,8 @@ defineExpose({ focus, change, viewpoint, overview: cam.overview, lookDown: cam.l
     class="viewport plan"
     tabindex="0"
     aria-label="交互式楼层图，方向键平移，加减键缩放，Q 和 E 旋转，0 重置"
-    @pointerdown="cam.down"
-    @pointermove="cam.move"
     @pointerleave="tip = undefined"
-    @pointerup="cam.up"
-    @pointercancel="cam.cancel"
-    @lostpointercapture="cam.cancel"
-    @contextmenu.prevent
-    @wheel.prevent="cam.wheel"
-    @keydown="cam.key"
+    v-on="cam.events"
   >
     <div v-if="ruler.w" class="plan-scale" :style="{ width: ruler.w + 'px' }">{{ ruler.label }}</div>
     <div v-if="tip" class="map-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }">

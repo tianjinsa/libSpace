@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowLeft,
   Search,
   LocateFixed,
   Minus,
@@ -27,6 +28,8 @@ import {
   useApp,
   liftCode,
   liftPose,
+  liftLoad,
+  unloadTime,
   landingPose,
   metres,
   directlyClosed,
@@ -75,10 +78,14 @@ watch(
   lift,
   (car, _previous, cleanup) => {
     liftTime.value = Date.now()
-    if (!car || !liftPose(car, liftTime.value + a.serverOffset).moving) return
+    const moving = () =>
+      !!car &&
+      (liftPose(car, liftTime.value + a.serverOffset).moving ||
+        (car.trip?.end ?? 0) + unloadTime > liftTime.value + a.serverOffset)
+    if (!moving()) return
     const timer = window.setInterval(() => {
       liftTime.value = Date.now()
-      if (!liftPose(car, liftTime.value + a.serverOffset).moving) window.clearInterval(timer)
+      if (!moving()) window.clearInterval(timer)
     }, 100)
     cleanup(() => window.clearInterval(timer))
   },
@@ -160,6 +167,57 @@ const canvas = ref<{
   }>(),
   scale = ref(1),
   drawer = ref<HTMLElement>()
+const source = computed(() =>
+  r.query.from === 'study' || r.query.from === 'records' ? r.query.from : '',
+)
+function returnToSource() {
+  if (!source.value) return
+  const link = a.link(source.value)
+  if (history.state?.back?.split('?')[0] === link.path) router.back()
+  else void router.replace(link)
+}
+const sheetSize = ref(0.39)
+const dragging = ref(false)
+let drag: { pointer: number; y: number; height: number; total: number } | undefined
+let suppressClick = false
+function beginDrag(e: PointerEvent) {
+  if (!e.isPrimary || e.button !== 0 || !drawer.value) return
+  const total = drawer.value.parentElement!.clientHeight
+  drag = { pointer: e.pointerId, y: e.clientY, height: drawer.value.offsetHeight, total }
+  suppressClick = false
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+function dragSheet(e: PointerEvent) {
+  if (!drag || drag.pointer !== e.pointerId) return
+  const delta = drag.y - e.clientY
+  if (Math.abs(delta) < 4 && !dragging.value) return
+  dragging.value = true
+  suppressClick = true
+  expanded.value = true
+  sheetSize.value = Math.min(0.6, Math.max(123 / drag.total, (drag.height + delta) / drag.total))
+}
+function finishDrag(e: PointerEvent) {
+  if (!drag || drag.pointer !== e.pointerId) return
+  if (dragging.value) {
+    const min = Math.min(0.6, 123 / drag.total)
+    const middle = Math.max(min, 0.39)
+    const n = sheetSize.value
+    expanded.value = n > (min + middle) / 2
+    sheetSize.value = expanded.value && n >= (middle + 0.6) / 2 ? 0.6 : 0.39
+    if (!expanded.value) drawer.value?.scrollTo(0, 0)
+  }
+  drag = undefined
+  dragging.value = false
+}
+function toggleSheet(e: MouseEvent) {
+  if (suppressClick && e.detail) {
+    suppressClick = false
+    return
+  }
+  expanded.value = !expanded.value
+  sheetSize.value = 0.6
+  if (!expanded.value) drawer.value?.scrollTo(0, 0)
+}
 const three = shallowRef<any>(),
   active3d = ref(false)
 const component = computed(() => (active3d.value && three.value ? three.value : Plan))
@@ -376,6 +434,7 @@ watch(
     if (leaving) active3d.value = false
     if (id) hideDetails.value = false
     expanded.value = !!id
+    sheetSize.value = 0.39
     await nextTick()
     if (oldFloor && (oldFloor !== floorId || leaving !== previous)) canvas.value?.focus()
     drawer.value?.scrollTo(0, 0)
@@ -431,6 +490,11 @@ async function closePlace() {
   <section class="map-layout" :class="{ wide, inspecting: !hideDetails }">
     <div class="map-main">
       <div class="map-toolbar">
+        <button v-if="source && !escape" class="return-link" @click="returnToSource">
+          <ArrowLeft />{{
+            source === 'records' ? '返回记录' : a.role === 'student' ? '返回预约' : '返回资源'
+          }}
+        </button>
         <div class="search lookup grow">
           <Search /><InputText
             v-model="search"
@@ -531,8 +595,24 @@ async function closePlace() {
         </div>
       </div>
     </div>
-    <aside v-show="!hideDetails" ref="drawer" class="inspector" :class="{ expanded }">
-      <button class="sheet-grip" @click="expanded = !expanded" aria-label="展开或收起详情">
+    <aside
+      v-show="!hideDetails"
+      ref="drawer"
+      class="inspector"
+      :class="{ expanded, dragging }"
+      :style="{ '--sheet-size': 100 * sheetSize + '%' }"
+    >
+      <button
+        class="sheet-grip"
+        @click="toggleSheet"
+        aria-label="展开或收起详情"
+        :aria-expanded="expanded"
+        @pointerdown="beginDrag"
+        @pointermove="dragSheet"
+        @pointerup="finishDrag"
+        @lostpointercapture="finishDrag"
+        @pointercancel="finishDrag"
+      >
         <i></i>
       </button>
       <template v-if="escape">
@@ -617,7 +697,7 @@ async function closePlace() {
                   : liftPosition.phase) +
                 (lift.trip && liftPosition.moving ? ' → ' + lift.trip.to : '')
           }}
-          · {{ lift.people }} / {{ selected.capacity }} 人
+          · {{ liftLoad(lift, liftTime + a.serverOffset) }} / {{ selected.capacity }} 人
           <div class="lift-line" aria-label="轿厢所在楼层">
             <span
               v-for="f in [...floors].reverse()"

@@ -30,6 +30,8 @@ import {
   minute,
   landingPose,
   liftDoorTime,
+  rideWindow,
+  liftLoad,
   liftPose,
   type Lift,
 } from '../packages/shared'
@@ -293,6 +295,36 @@ describe('仿真地图', () => {
     expect(loop.steps.at(-1)!.b).toEqual(loop.steps[0].a)
     expect(loop.steps.every((s) => s.floor === 'F07')).toBe(true)
     expect(journey({ at, target, kind: 'break', via: 'F07-WT02' }, ['F07-WT02'])).toBeNull()
+  })
+  it('同一个匿名读者通过电梯轿厢、厅门和书桌，开门前不下梯', () => {
+    const at = 120000,
+      target = 'F07-T016-S01'
+    for (const code of ['EL01', 'EL02', 'EL03'] as const)
+      for (const kind of ['in', 'out'] as const) {
+        const down = kind === 'out',
+          ride = { code, start: at + 28000, end: at + 36000, slot: 11 }
+        const trip = journey({ at, target, kind, ride, end: at + 66000 }, [])!
+        expect(trip).toBeTruthy()
+        const w = rideWindow(ride)
+        expect(w.boarded).toBeLessThan(ride.start)
+        expect(w.exit).toBeGreaterThan(ride.end)
+        expect(locateWalker(trip, 'F03', ride.start + 3400)?.cabin).toBe(code)
+        const car: Lift = {
+          floor: down ? 'F07' : 'F01',
+          door: '关',
+          direction: down ? '下行' : '上行',
+          people: 12,
+          trip: { ...ride, to: down ? 'F01' : 'F07' },
+        }
+        expect(liftLoad(car, at)).toBe(0)
+        expect(liftLoad(car, ride.start)).toBe(12)
+        expect(liftLoad(car, ride.end + 4100)).toBe(0)
+        expect(locateWalker(trip, car.trip!.to, w.exit + 1)?.cabin).toBeUndefined()
+        expect(locateWalker(trip, car.trip!.to, w.exit + 1)).toBeDefined()
+        const chair = center(byId.get(target)!)
+        expect(down ? trip.steps[0].a : trip.steps.at(-1)!.b).toEqual(chair)
+        expect(trip.end).toBe(at + 66000)
+      }
   })
   it('三个服务区有十组相向双人沙发与茶几，南连廊两侧不占用预约名额', () => {
     const first = floorPlaces('F01')

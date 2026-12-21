@@ -6,6 +6,31 @@ export const roles: Record<Role, string> = {
   kiosk: '公共服务',
 }
 export type User = { id: string; name: string; role: Role; skills: string; duty: string; bot: number }
+export const defaultShiftEnd = 22 * 60
+export type Shift = {
+  id: string
+  userId: string
+  started: number
+  planned: number
+  untilAt: number
+  ended: number | null
+  resting: number | null
+  restMs: number
+  restExtra: number
+  reason: string
+  stopped: number
+}
+export type StaffTotals = {
+  userId: string
+  accepted: number
+  finished: number
+  onTime: number
+  pauses: number
+  workMs: number
+  extraMs: number
+  shifts: number
+}
+export type Attendance = { totals: StaffTotals[]; history: Shift[]; from: number; at: number }
 export const minute = 60_000,
   day = 1440 * minute
 export const bookingStep = 15 * minute
@@ -101,8 +126,44 @@ export const readerPresets: Record<string, { pool: number; occupancy: number; st
   高借阅需求: { pool: 1100, occupancy: 0.38, steps: 3 },
   集中维修: { pool: 850, occupancy: 0.29, steps: 3 },
 }
-export type Visit = { at: number; target: string; kind: 'in' | 'out' | 'visit' | 'break'; via?: string }
-export type Traffic = { running: boolean; visits: Visit[]; at: number }
+export type Ride = { code: LiftCode; slot: number; start: number; end: number }
+export type Visit = {
+  at: number
+  target: string
+  kind: 'in' | 'out' | 'visit' | 'break'
+  via?: string
+  end?: number
+  ride?: Ride
+  gate?: string
+}
+export type Traffic = {
+  running: boolean
+  enabled: boolean
+  at: number
+  visits: Visit[]
+  cursor: number
+  delta?: boolean
+}
+export const unloadTime = 4200
+export function rideWindow(r: Omit<Ride, 'code'>) {
+  const enter = r.start - 3950 + r.slot * 190,
+    exit = r.end + 140 + (11 - r.slot) * 190
+  return { enter, boarded: enter + 1450, exit, clear: exit + 1450 }
+}
+export function liftLoad(car: Lift, now: number) {
+  if (!car.trip) return car.people
+  let n = 0
+  for (let slot = 0; slot < car.people; slot++) {
+    const w = rideWindow({ ...car.trip, slot })
+    if (now >= w.enter + 730 && now < w.exit + 730) n++
+  }
+  return n
+}
+export function readerSeed(target: string) {
+  let hash = 0
+  for (const c of target) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0
+  return hash
+}
 export type Control = {
   mode: string
   running: boolean
@@ -112,6 +173,8 @@ export type Control = {
   population: number
   attempts?: number
   completed?: number
+  movement?: boolean
+  nextPlan?: number
   nextArrival?: number
   nextTrip?: number
 }
@@ -211,6 +274,7 @@ export type FloorUsage = {
   blocked: number
   powered: number
 }
+export const slotKey = (v: Pick<Slot, 'target' | 'starts'>) => v.target + '@' + v.starts
 export type Slot = {
   target: string
   starts: number
@@ -286,7 +350,7 @@ export type Claim = {
 export type Notice = { id: string; body: string; created: number; recipient: string | null }
 export const overviewTopics = ['map', 'lifts', 'study', 'books', 'staff', 'news', 'traffic'] as const
 export type OverviewTopic = (typeof overviewTopics)[number]
-export type OverviewPatch = Pick<Overview, 'revision'> & Partial<Overview>
+export type OverviewPatch = Pick<Overview, 'revision'> & Partial<Overview> & { removedSlots?: string[] }
 export type Overview = {
   traffic?: Traffic
   revision: number
@@ -294,6 +358,7 @@ export type Overview = {
   lifts: LiftStates
   closed: string[]
   faults: Pick<Issue, 'target' | 'kind' | 'blocking'>[]
+  slotCursor?: number
   slots: Slot[]
   shelves: { shelf: string; allocated: number; available: number; tiers?: number[] }[]
   jobs: { target: string; count: number }[]

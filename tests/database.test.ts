@@ -29,10 +29,13 @@ import {
   statistics,
   cancelAffected,
 } from '../apps/server/src/study'
-import { day, minute, hour, bookingStep, bookingBounds } from '../packages/shared'
+import { day, minute, hour, bookingStep, bookingBounds, libraryDay } from '../packages/shared'
 import { effects } from '../packages/algorithms'
 import { createTask } from '../apps/server/src/dispatch'
+import { punch, endDueShifts, refreshDuties, attendance } from '../apps/server/src/attendance'
 import { configure } from '../apps/server/src/simulation'
+import { admitReaders } from '../apps/server/src/admissions'
+import { commitVisits, resetVisits, traffic } from '../apps/server/src/traffic'
 import { overview } from '../apps/server/src/views'
 import { resources, publicShelves } from '../packages/spatial'
 import type { Booking, User, Task, Claim } from '../packages/shared'
@@ -55,6 +58,13 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
       ],
     ])
     await exec(c, "UPDATE ls_user SET duty='休息' WHERE role='staff' AND bot=0 AND id<>?", [keys.worker])
+    // Future simulated reservations can cover every meeting room. Exclude them
+    // only in this rollback transaction so the synthetic clock can advance safely.
+    await exec(
+      c,
+      `UPDATE ls_booking b JOIN ls_user u ON u.id=b.userId SET b.status='系统取消'
+       WHERE u.bot=1 AND b.status IN ('已预约','已签到')`,
+    )
     await exec(c, "UPDATE ls_supply SET qty=2 WHERE id='S05'")
     const users = await rows<User>(c, 'SELECT id,name,role,bot,duty,skills FROM ls_user WHERE bot=0')
     const who = (id: string, time = now): Context => ({
@@ -69,6 +79,13 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
       admin = who('admin')
     w.policy = { period: 30, threshold: 3, warning: 2, banDays: 7 }
     w.simulation.running = false
+    await exec(c, 'INSERT INTO ls_shift(id,userId,started,planned,untilAt) VALUES (?,?,?,?,?)', [
+      uid(),
+      keys.worker,
+      now,
+      now + 8 * hour,
+      now + 8 * hour,
+    ])
     const job = async (id: string) => one<Task>(c, 'SELECT * FROM ls_task WHERE id=?', [id])
     const step = async (id: string, action: string, options = {}) => {
       const t = await job(id)
@@ -309,6 +326,32 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     expect((await one<Booking>(c, 'SELECT status FROM ls_booking WHERE id=?', [off.id])).status).toBe(
       '系统取消',
     )
+    await step(moving.id!, '暂停')
+    const shiftJob = await createTask(admin, {
+      target: seat.id,
+      kind: '巡检',
+      detail: '下班暂停',
+      assignee: keys.worker,
+    })
+    const shift = who('worker')
+    await operate(shift, shiftJob, 0, '接收')
+    await refreshDuties(shift)
+    expect(await one(c, 'SELECT duty FROM ls_user WHERE id=?', [keys.worker])).toMatchObject({
+      duty: '工作中',
+    })
+    await operate(shift, shiftJob, 1, '开始')
+    const after = who('worker', now + 8 * hour + 1)
+    await endDueShifts(after)
+    expect(await job(shiftJob)).toMatchObject({ status: '已暂停', assignee: keys.worker })
+    await expect(operate(after, shiftJob, 3, '继续')).rejects.toThrow(/上班/)
+    await expect(undo(after, shiftJob, 3)).rejects.toThrow(/考勤/)
+    await punch(after, '加班', 30)
+    await operate(after, shiftJob, 3, '继续')
+    await operate(after, shiftJob, 4, '完成', { report: '加班完成' })
+    await punch(after, '下班')
+    const report = await attendance(c, 1, keys.worker)
+    expect(report.totals[0].pauses).toBe(1)
+    expect(report.history.some((s) => s.reason === '到点下班' && s.stopped === 1)).toBe(true)
     await configure(admin, { running: true })
     const robot = await one<User>(
       c,
@@ -319,7 +362,50 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     expect(before.assignee).toMatch(/^worker/)
     await configure(admin, { running: false })
     expect((await job(demo.task)).assignee).toBe(before.assignee)
+
+    // At 10:08 a walk-in and a reservation for a later day have different
+    // lifetimes. Keep this clock beyond existing bookings in the fixture.
+    const today = libraryDay(now) + 10 * day
+    const at = today + 10 * hour + 8 * minute
+    const mock: Context = { ...who('admin', at), visits: [] }
+    await configure(mock, { running: true, mode: '考试周', population: 2400, speed: 10, movement: true })
+    const sample = () => 0.47
+    await admitReaders(mock, sample)
+    const scheduledVisits = await rows<Booking>(
+      c,
+      'SELECT target,starts,ends,status,checked FROM ls_booking WHERE created=?',
+      [at],
+    )
+    expect(
+      scheduledVisits.every(
+        (b) => b.status === '已预约' && b.checked == null && b.starts % bookingStep === 0,
+      ),
+    ).toBe(true)
+    expect(scheduledVisits.some((b) => b.starts >= at + 15 * minute && b.starts < today + day)).toBe(
+      true,
+    )
+    const days = new Set(scheduledVisits.map((b) => (libraryDay(b.starts) - today) / day))
+    expect([...days].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(mock.visits).toHaveLength(0)
+    mock.now += 1800
+    await admitReaders(mock, sample)
+    const inbound = mock.visits!.filter((v) => v.kind === 'in')
+    expect(inbound.length).toBeGreaterThan(0)
+    const first = inbound[0]
+    commitVisits(inbound)
+    const publicTrips = traffic(true, true)
+    expect(publicTrips.visits.every((v) => !('booking' in v) && !('userId' in v))).toBe(true)
+    expect(traffic(true, true, publicTrips.cursor).visits).toHaveLength(0)
+    expect(traffic(true, false).visits).toHaveLength(0)
+    const seatState = () =>
+      one<Booking>(c, 'SELECT status,checked FROM ls_booking WHERE id=?', [first.booking])
+    expect(await seatState()).toMatchObject({ status: '已预约', checked: null })
+    mock.now = first.end! + 1
+    mock.visits = []
+    await admitReaders(mock, sample)
+    expect(await seatState()).toMatchObject({ status: '已签到', checked: mock.now })
   } finally {
+    resetVisits()
     await c.rollback()
     c.release()
   }

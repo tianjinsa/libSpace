@@ -1,10 +1,13 @@
-import { clearVisits } from './traffic'
+import { createHmac, randomBytes } from 'node:crypto'
+import { attendance, punch, schedule, endDueShifts } from './attendance'
+import { resetVisits } from './traffic'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Type as T } from '@sinclair/typebox'
 import type { TSchema, Static } from '@sinclair/typebox'
 import {
   readerLimit,
   overviewTopics,
+  libraryDay,
   taskKinds,
   problemKinds,
   day,
@@ -14,7 +17,7 @@ import type { Role, User, Task } from '../../../packages/shared'
 import { liftCode, liftStops } from '../../../packages/spatial'
 import { db, ensure, exec, insert, notice, one, rows, transaction, world, publicUser } from './db'
 import { digest, token, verify } from './security'
-import { change, validTarget } from './context'
+import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
 import { cancelAffected, checkIn, correct, issueCode, release, reserve, statistics } from './study'
 import { overview, personal, analytics } from './views'
@@ -33,7 +36,7 @@ import {
   searchBooks,
   storageContents,
 } from './books'
-import { createTask, workers, assignPending } from './dispatch'
+import { createTask, workers } from './dispatch'
 import {
   adjustSupply,
   operate,
@@ -88,6 +91,26 @@ function query(req: FastifyRequest) {
     400,
   )
   return params
+}
+async function bookingCounts(c: import('./db').Conn, now: number) {
+  const today = libraryDay(now)
+  const counts = await rows<{ offsetDays: number; counted: number; later: number }>(
+    c,
+    `SELECT FLOOR((b.starts-?)/?) offsetDays,COUNT(*) counted,SUM(b.starts>=?) later
+    FROM ls_booking b JOIN ls_user u ON u.id=b.userId
+    WHERE u.bot=1 AND b.status='已预约' AND b.ends>? GROUP BY offsetDays`,
+    [today, day, now + 15 * 60000, now],
+  )
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    at: today + (i + 1) * day,
+    count: counts.find((d) => Number(d.offsetDays) === i + 1)?.counted ?? 0,
+  }))
+  return {
+    total: counts.reduce((s, d) => s + d.counted, 0),
+    later: Number(counts.find((d) => Number(d.offsetDays) === 0)?.later ?? 0),
+    future: days.reduce((s, d) => s + d.count, 0),
+    days,
+  }
 }
 export function register(app: FastifyInstance, publish: Publish) {
   app.get('/api/health', async () => {
@@ -149,13 +172,34 @@ export function register(app: FastifyInstance, publish: Publish) {
       return issueCode()
     },
   )
-  app.get('/api/overview', { schema: { querystring: obj({ topics: opt(str(64)) }) } }, async (req) => {
-    const user = await current(req)
-    const names = query(req).topics?.split(',')
-    const topics = names ? overviewTopics.filter((t) => names.includes(t)) : overviewTopics
-    ensure(!names || topics.length === new Set(names).size, '未知的概览数据类型', 400)
-    return transaction(async (c) => overview(c, await world(c), user, topics))
-  })
+  app.get(
+    '/api/overview',
+    {
+      schema: {
+        querystring: obj({
+          topics: opt(str(64)),
+          since: opt(num(0, Number.MAX_SAFE_INTEGER)),
+          slotSince: opt(num(0, Number.MAX_SAFE_INTEGER)),
+        }),
+      },
+    },
+    async (req) => {
+      const user = await current(req)
+      const names = query(req).topics?.split(',')
+      const topics = names ? overviewTopics.filter((t) => names.includes(t)) : overviewTopics
+      ensure(!names || topics.length === new Set(names).size, '未知的概览数据类型', 400)
+      return transaction(async (c) =>
+        overview(
+          c,
+          await world(c),
+          user,
+          topics,
+          query(req).since === undefined ? undefined : Number(query(req).since),
+          query(req).slotSince === undefined ? undefined : Number(query(req).slotSince),
+        ),
+      )
+    },
+  )
   app.get(
     '/api/books',
     {
@@ -200,7 +244,11 @@ export function register(app: FastifyInstance, publish: Publish) {
         q = query(req)
       const assignee = u.role === 'staff' ? u.id : undefined
       return transaction(async (c) => {
-        const people = await workers(c)
+        const people = (await workers(c)).map((w) =>
+          !assignee || w.id === assignee
+            ? w
+            : { ...w, started: null, planned: null, untilAt: null, endMinute: undefined },
+        )
         if (q.view === 'team') return { workers: people }
         const stock = await supplyData(c, assignee)
         if (q.view === 'supplies') return { workers: people, ...stock }
@@ -233,6 +281,7 @@ export function register(app: FastifyInstance, publish: Publish) {
     return transaction(async (c) => ({
       world: await world(c),
       reclaimable: (await reclaimable(c)).length,
+      planned: await bookingCounts(c, Date.now()),
       occupied: (
         await one<{ n: number }>(
           c,
@@ -276,11 +325,18 @@ export function register(app: FastifyInstance, publish: Publish) {
     await current(req, admin)
     return rows(db, 'SELECT * FROM ls_copy WHERE bookId=? ORDER BY id LIMIT 500', [query(req).id])
   })
+  // A same-key retry within the validity window can reconstruct its ticket
+  // without putting a live credential in the durable action receipt.
+  const ticketKey = randomBytes(32)
+  const ticketFor = (user: string, requestId: string) =>
+    createHmac('sha256', ticketKey)
+      .update(JSON.stringify([user, requestId]))
+      .digest('base64url')
   function mutation<S extends TSchema>(
     name: string,
     allowed: Role[],
     schema: S,
-    fn: (ctx: Context, input: Static<S>) => Promise<unknown>,
+    fn: (ctx: Context, input: Static<S>, requestId: string) => Promise<unknown>,
   ) {
     app.post(
       '/api/' + name,
@@ -301,26 +357,41 @@ export function register(app: FastifyInstance, publish: Publish) {
           )
           if (previous) {
             ensure(previous.payload === payload, '重复的操作标识')
+            if (name === 'machine-pass') {
+              const code = ticketFor(user.id, requestId)
+              ensure(
+                await one(
+                  c,
+                  'SELECT 1 FROM ls_machine_pass WHERE codeHash=? AND userId=? AND expires>?',
+                  [digest(code), user.id, Date.now()],
+                ),
+                '身份码已失效，请重新出示',
+              )
+              return { data: { code } }
+            }
             return { data: previous.result }
           }
+          const wasRunning = w.simulation.running
           const ctx: Context = { c, w, user, now: Date.now(), topics: new Set() }
-          const data = (await fn(ctx, req.body as Static<S>)) ?? { ok: true }
+          if (!user.bot && user.role !== 'student') await endDueShifts(ctx)
+          const data = (await fn(ctx, req.body as Static<S>, requestId)) ?? { ok: true }
           await persist(ctx)
           await insert(c, 'action', {
             userId: user.id,
             requestId,
             payload,
-            result: JSON.stringify(data),
+            result: JSON.stringify(name === 'machine-pass' ? { issued: true } : data),
             created: ctx.now,
           })
-          return { data, topics: [...ctx.topics], revision: w.revision }
+          return {
+            data,
+            topics: [...ctx.topics],
+            revision: w.revision,
+            clearMotion: ctx.topics.has('traffic'),
+            keepTrips: name === 'simulation' && wasRunning && w.simulation.running,
+          }
         })
-        if (
-          result.topics?.length &&
-          (name === 'emergency' ||
-            (name === 'simulation' && !(req.body as { running: boolean }).running))
-        )
-          clearVisits()
+        if (result.topics?.length && result.clearMotion) resetVisits(!!result.keepTrips)
         if (result.topics?.length) publish(result.topics, result.revision!)
         return result.data
       },
@@ -341,6 +412,46 @@ export function register(app: FastifyInstance, publish: Publish) {
   mutation('release', student, bodyId, (c, b) => release(c, b.id))
   mutation('check-in', student, obj({ id, code: str(8) }), (c, b) => checkIn(c, b.id, b.code))
   mutation('borrow', student, obj({ id, copyId: opt(id) }), (c, b) => borrow(c, b.id, b.copyId))
+  // A short-lived opaque code is scoped to a single reader, action and book/loan.
+  // No account or session credential is encoded into the picture.
+  mutation(
+    'machine-pass',
+    student,
+    obj({ id, operation: choice(['borrow', 'return']) }),
+    async (ctx, b, requestId) => {
+      await requireOpen(ctx, 'F01-K02')
+      if (b.operation === 'return')
+        ensure(
+          await one(ctx.c, 'SELECT id FROM ls_loan WHERE id=? AND userId=? AND returned IS NULL', [
+            b.id,
+            ctx.user.id,
+          ]),
+          '该借阅已归还或不属于你',
+        )
+      else ensure((await getBook(ctx.c, b.id)).available > 0, '暂无可借副本')
+      const code = ticketFor(ctx.user.id, requestId)
+      await insert(ctx.c, 'machine_pass', {
+        codeHash: digest(code),
+        userId: ctx.user.id,
+        operation: b.operation,
+        target: b.id,
+        expires: ctx.now + 60000,
+      })
+      return { code }
+    },
+  )
+  mutation('machine-read', student, obj({ code: str(64) }), async (ctx, b) => {
+    const hash = digest(b.code)
+    const pass = await one<{ operation: string; target: string }>(
+      ctx.c,
+      'SELECT operation,target FROM ls_machine_pass WHERE codeHash=? AND userId=? AND expires>? FOR UPDATE',
+      [hash, ctx.user.id, ctx.now],
+    )
+    ensure(pass, '身份码已失效，请重新出示')
+    await requireOpen(ctx, 'F01-K02')
+    await exec(ctx.c, 'DELETE FROM ls_machine_pass WHERE codeHash=?', [hash])
+    return pass.operation === 'return' ? giveBack(ctx, pass.target) : borrow(ctx, pass.target)
+  })
   mutation('return', student, bodyId, (c, b) => giveBack(c, b.id))
   mutation('request-book', student, bodyId, (c, b) => requestBook(c, b.id))
   mutation('restock', admin, obj({ id, amount: num(1, 72) }), async (c, b) => ({
@@ -418,32 +529,35 @@ export function register(app: FastifyInstance, publish: Publish) {
   mutation('supply', admin, obj({ id, qty: num(1, 5000) }), (c, b) =>
     adjustSupply(c, b.id, b.qty, '入库'),
   )
+  app.get(
+    '/api/attendance',
+    { schema: { querystring: obj({ days: opt(num(1, 31)) }) } },
+    async (req) => {
+      const u = (await current(req, back))!
+      return transaction((c) =>
+        attendance(c, Number(query(req).days || 7), u.role === 'staff' ? u.id : undefined),
+      )
+    },
+  )
+  mutation(
+    'punch',
+    staff,
+    obj({ action: choice(['上班', '下班', '加班', '休息', '返岗']), minutes: opt(num(15, 240)) }),
+    (ctx, b) => punch(ctx, b.action, b.minutes),
+  )
   mutation(
     'duty',
-    back,
+    admin,
     obj({
       id,
-      duty: choice(['空闲', '工作中', '休息', '下班']),
-      skills: opt(
-        T.Array(choice(['图书', '维修', '巡检', '保洁']), {
-          minItems: 1,
-          maxItems: 4,
-          uniqueItems: true,
-        }),
-      ),
+      endMinute: num(0, 1439),
+      skills: T.Array(choice(['图书', '维修', '巡检', '保洁']), {
+        minItems: 1,
+        maxItems: 4,
+        uniqueItems: true,
+      }),
     }),
-    async (ctx, b) => {
-      ensure(ctx.user.role === 'admin' || (ctx.user.id === b.id && !b.skills), '无权限调整', 403)
-      ensure(
-        await exec(ctx.c, "UPDATE ls_user SET ? WHERE id=? AND role='staff' AND bot=0", [
-          { duty: b.duty, ...(b.skills ? { skills: b.skills.join(',') } : {}) },
-          b.id,
-        ]),
-        '人员不存在',
-      )
-      await assignPending(ctx)
-      change(ctx, 'staff')
-    },
+    (ctx, b) => schedule(ctx, b.id, b.endMinute, b.skills),
   )
   mutation(
     'policy',
@@ -502,6 +616,7 @@ export function register(app: FastifyInstance, publish: Publish) {
     admin,
     obj({
       running: T.Boolean(),
+      movement: opt(T.Boolean()),
       mode: choice(modes),
       speed: num(1, 10),
       population: num(5, readerLimit),

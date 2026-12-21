@@ -1,3 +1,4 @@
+import { ensureOnDuty } from './attendance'
 import { minute, transitions } from '../../../packages/shared'
 import type { Task, Issue, Claim, Supply, TaskState } from '../../../packages/shared'
 import { ancestors, byId, liftCode, liftStops, visible } from '../../../packages/spatial'
@@ -80,6 +81,7 @@ export async function operate(
 ) {
   const { c, user, now } = ctx
   const t = await getTask(ctx, id, version)
+  if (action !== '申请转派') await ensureOnDuty(ctx)
   const next = transitions[t.status]?.[action]
   ensure(next && typeof next === 'string', '不允许的任务状态变更')
   if (next === '执行中')
@@ -192,6 +194,8 @@ export async function undo(ctx: Context, id: string, version: number) {
     h && h.actor === user.id && now - h.created <= 30 * minute,
     '仅可在 30 分钟内撤回自己的最近操作，后续流转后请联系主管纠正',
   )
+  ensure(!h.action.endsWith('暂停') || h.action === '暂停', '考勤触发的暂停请在返岗后选择继续')
+  await ensureOnDuty(ctx)
   const s = h.snapshot
   if (s.status === '执行中')
     ensure(

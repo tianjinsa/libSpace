@@ -15,6 +15,8 @@ import {
 import Paginator from 'primevue/paginator'
 import { useApp, nameOf, effects } from '../store'
 import type { Book } from '../store'
+const Machine = defineAsyncComponent(() => import('./Machine.vue'))
+const machine = ref<Book>()
 const Manager = defineAsyncComponent(() => import('./Manager.vue'))
 const a = useApp(),
   route = useRoute(),
@@ -28,6 +30,10 @@ const q = ref(String(route.query.q || '')),
   loading = ref(false),
   manager = ref(false)
 const palette = ['#354e7c', '#23685f', '#805440', '#5b5393', '#34668d', '#7f4956', '#355d66', '#506289']
+function machineDone() {
+  selected.value = undefined
+  void load()
+}
 function paint(b: Book) {
   return palette[[...b.id].reduce((s, x) => s + x.charCodeAt(0), 0) % palette.length]
 }
@@ -91,7 +97,7 @@ async function take(b: Book, hold: boolean) {
     await a.act(
       hold ? 'request-book' : 'borrow',
       { id: b.id },
-      hold ? '取书申请已提交，请在个人记录查看进度' : '借阅成功，请在 30 天内归还',
+      hold ? '取书申请已提交，请在个人记录查看进度' : '借阅成功，可直接带走图书。请在 30 天内归还',
     )
   )
     selected.value = undefined
@@ -234,8 +240,7 @@ function done() {
           :key="k"
           class="metric"
         >
-          <strong>{{ v }}</strong
-          ><small>{{ k }}</small>
+          <strong>{{ v }}</strong><small>{{ k }}</small>
         </div>
       </div>
       <small v-if="admin"
@@ -255,11 +260,26 @@ function done() {
         </div>
       </div>
       <p v-else class="note">非公开馆藏，请申请工作人员取书，完成后前往一层领取。</p>
+      <div v-if="a.role === 'student' && selected.shelf" class="note stack gap6">
+        <b>{{ selected.available && !closed(selected) ? '在馆可借' : '暂不可借' }} · 手机自助借书</b>
+        <span
+          >按书架位置找到实体书并取出，扫描条码或 RFID
+          标签。演示环境没有真实标签数据，点击下方按钮模拟扫描。借阅成功后可直接带走，无需去前台。</span
+        >
+        <small>也可到一层自助借还机，用校园卡或身份码验证后，将图书放入感应区。</small>
+      </div>
       <div v-if="a.role === 'student'" class="actions">
         <Button
           :disabled="!selected.available || closed(selected) || a.pending"
           @click="take(selected, false)"
-          ><BookOpen />借阅一册</Button
+          ><BookOpen />模拟扫码借阅</Button
+        >
+        <Button
+          v-if="selected.shelf"
+          outlined
+          :disabled="!selected.available || closed(selected) || a.pending"
+          @click="machine = selected"
+          >借还机借书</Button
         >
         <Button :disabled="!selected.storage || a.pending" outlined @click="take(selected, true)"
           >申请内部取书</Button
@@ -268,6 +288,14 @@ function done() {
       <Button v-if="admin" @click="manage(selected)"><Boxes />分配位置与管理副本</Button>
     </div>
   </Dialog>
+  <Machine
+    v-if="machine"
+    :id="machine.id"
+    :title="machine.title"
+    operation="borrow"
+    @close="machine = undefined"
+    @done="machineDone"
+  />
   <Manager v-if="manager" :book="selected" @close="done" />
 </template>
 <style scoped>

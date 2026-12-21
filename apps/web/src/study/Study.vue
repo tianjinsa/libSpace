@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { midnight, clockText, dayLabel, durations, quarters, rangeLabel } from './timing'
 import DayBar from './DayBar.vue'
@@ -50,6 +50,41 @@ const room = ref(initial?.kind === 'room'),
   people = ref(1),
   first = ref(0)
 const design = ref('')
+// The draft lives only in this history entry. Back (including a phone's
+// system gesture) restores the time selection without exposing it in a URL.
+const draft = !props.quick && history.state?.studyDraft
+if (draft && draft.owner === a.user?.id && draft.role === a.role) {
+  room.value = draft.room
+  floor.value = draft.floor
+  zone.value = draft.zone
+  power.value = draft.power
+  healthy.value = draft.healthy
+  available.value = draft.available
+  people.value = draft.people
+  first.value = draft.first
+  design.value = draft.design
+}
+function locate(id: string) {
+  const studyDraft = {
+    owner: a.user?.id,
+    role: a.role,
+    room: room.value,
+    floor: floor.value,
+    zone: zone.value,
+    power: power.value,
+    healthy: healthy.value,
+    available: available.value,
+    people: people.value,
+    first: first.value,
+    design: design.value,
+    start: start.value,
+    duration: duration.value,
+    selected: selected.value?.id,
+    scroll: document.querySelector('.page')?.scrollTop ?? 0,
+  }
+  history.replaceState({ ...history.state, studyDraft }, '')
+  void a.locate(id)
+}
 const designs = [
   { name: '全部座型', id: '' },
   ...Object.entries(deskStyles).map(([id, name]) => ({ id, name })),
@@ -72,6 +107,15 @@ const start = ref(bounds.value.first),
   duration = ref(60),
   selected = ref<Place | undefined>(initial && resources.includes(initial) ? initial : undefined),
   report = ref('')
+if (draft && draft.owner === a.user?.id && draft.role === a.role) {
+  selected.value = byId.get(draft.selected)
+  start.value = draft.start
+  duration.value = draft.duration
+  onMounted(() => {
+    document.querySelector('.page')?.scrollTo(0, draft.scroll)
+    history.replaceState({ ...history.state, studyDraft: null }, '')
+  })
+}
 const me = ref<Personal>()
 const mine = computed(
   () => me.value?.bookings.filter((b) => ['已预约', '已签到'].includes(b.status)) ?? [],
@@ -389,7 +433,7 @@ async function confirm() {
           :closed="s.blocked"
         />
         <div class="between resource-buttons">
-          <Button text size="small" severity="secondary" @click="a.locate(p.id)"><MapPin />地图</Button>
+          <Button text size="small" severity="secondary" @click="locate(p.id)"><MapPin />地图</Button>
           <Button size="small" :outlined="!isStudent || disabled" @click="selected = p"
             >{{ isStudent && !disabled ? '选择预约' : '时段详情' }}<ArrowRight
           /></Button>
@@ -488,7 +532,7 @@ async function confirm() {
           }}
         </p>
         <div class="actions">
-          <Button v-if="!quick" severity="secondary" outlined @click="a.locate(selected.id)"
+          <Button v-if="!quick" severity="secondary" outlined @click="locate(selected.id)"
             ><MapPin />定位</Button
           >
           <Button v-if="a.role !== 'kiosk'" severity="secondary" text @click="report = selected.id"

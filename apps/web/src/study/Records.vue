@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CalendarCheck, ScanLine, MapPin, NotebookTabs } from 'lucide-vue-next'
 import { bookingStatus, useApp, formatTime, minute } from '../store'
-import type { Personal, Booking } from '../store'
+import type { Personal, Booking, Loan } from '../store'
+import Machine from '../books/Machine.vue'
+const returning = ref<Loan>()
 import Scanner from './Scanner.vue'
 const a = useApp(),
   r = useRoute(),
@@ -117,6 +119,14 @@ watch(() => a.stamp('study', 'books', 'issues', 'staff'), load, { immediate: tru
         </article>
       </template>
       <template v-else-if="tab === '借阅'">
+        <div v-if="data.loans.some((l) => !l.returned)" class="note stack gap6">
+          <strong>一层自助借还机</strong>
+          <span
+            >点击对应图书的“自助归还”，出示身份码并将书放入感应区。系统模拟读取 RFID
+            标签，确认归还成功后即可离开。</span
+          >
+          <Button size="small" text @click="a.locate('F01-K02', true)"><MapPin />前往借还机</Button>
+        </div>
         <div v-for="l in data.loans" :key="l.id" class="panel">
           <div class="between">
             <RouterLink :to="a.link('books', { id: l.bookId })"
@@ -129,12 +139,7 @@ watch(() => a.stamp('study', 'books', 'issues', 'staff'), load, { immediate: tru
           <small>副本 {{ l.copyId }} · {{ formatTime(l.created) }} 借出</small>
           <div class="between">
             <span>{{ l.returned ? '归还' : '应还' }}时间 {{ formatTime(l.returned ?? l.due) }}</span>
-            <Button
-              v-if="!l.returned"
-              :disabled="a.pending"
-              @click="a.act('return', { id: l.id }, '已归还，图书进入馆内周转')"
-              >归还</Button
-            >
+            <Button v-if="!l.returned" :disabled="a.pending" @click="returning = l">自助归还</Button>
           </div>
         </div>
       </template>
@@ -172,6 +177,14 @@ watch(() => a.stamp('study', 'books', 'issues', 'staff'), load, { immediate: tru
       </template>
     </template>
   </section>
+  <Machine
+    v-if="returning"
+    :id="returning.id"
+    :title="returning.title"
+    operation="return"
+    @close="returning = undefined"
+    @done="load"
+  />
   <Scanner v-model="scan" />
 </template>
 <style scoped>

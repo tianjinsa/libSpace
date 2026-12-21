@@ -45,6 +45,13 @@ const closed = computed(() => directlyClosed(selected.value, a.state.closed))
 const announcements = computed(() => a.state.notices.filter((n) => !n.recipient).slice(0, 4))
 const reclaimable = ref(0),
   occupied = ref(0)
+const planned = ref({ total: 0, later: 0, future: 0, days: [] as { at: number; count: number }[] })
+const mostBookings = computed(() => Math.max(1, ...planned.value.days.map((d) => d.count)))
+const dayStamp = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  month: 'numeric',
+  day: 'numeric',
+})
 const capacity = resources.filter((p) => p.kind === 'seat').length
 const target = computed(() =>
   config.value
@@ -60,12 +67,18 @@ function preset(mode: string) {
 let timer: number
 async function load(initial = false) {
   try {
-    const result = await a.api<{ world: World; reclaimable: number; occupied: number }>('control')
+    const result = await a.api<{
+      world: World
+      reclaimable: number
+      occupied: number
+      planned: typeof planned.value
+    }>('control')
     reclaimable.value = result.reclaimable
     occupied.value = result.occupied
+    planned.value = result.planned
     actual.value = result.world.simulation
     if (initial || !config.value) {
-      config.value = { ...result.world.simulation }
+      config.value = { movement: true, ...result.world.simulation }
       emergencyText.value = result.world.emergency?.text || ''
       blocked.value = result.world.emergency?.blocked || []
     }
@@ -73,25 +86,22 @@ async function load(initial = false) {
     a.error(e)
   }
 }
-watch(
-  () => a.stamp('sim'),
-  () => {
-    if (!timer)
-      timer = window.setTimeout(() => {
-        timer = 0
-        void load()
-      }, 1500)
-  },
-)
+watch([() => a.stamp('sim'), () => a.stamp('study')], () => {
+  if (!timer)
+    timer = window.setTimeout(() => {
+      timer = 0
+      void load()
+    }, 1500)
+})
 onMounted(() => load(true))
 onBeforeUnmount(() => clearTimeout(timer))
 async function simulation(running: boolean) {
   if (!config.value) return
-  const { mode, speed, population, seed } = config.value
+  const { mode, speed, population, seed, movement } = config.value
   if (
     await a.act(
       'simulation',
-      { mode, speed, population, running, ...(setSeed.value ? { seed } : {}) },
+      { mode, speed, population, running, movement, ...(setSeed.value ? { seed } : {}) },
       running ? '仿真配置已生效' : '仿真已暂停',
     )
   ) {
@@ -158,6 +168,22 @@ async function publish() {
             <span>座位使用率</span
             ><b>{{ occupied }} / {{ capacity }} · {{ ((100 * occupied) / capacity).toFixed(1) }}%</b>
           </div>
+          <div class="note stack gap6">
+            <b>仿真预约 · {{ planned.total }} 项待签到</b>
+            <span>今天稍后 {{ planned.later }} 项 · 明天及以后 {{ planned.future }} 项</span>
+            <div class="week-counts" aria-label="未来七天仿真预约数">
+              <div v-for="item in planned.days" :key="item.at">
+                <b>{{ item.count }}</b>
+                <span><i :style="{ height: (100 * item.count) / mostBookings + '%' }" /></span>
+                <time :datetime="new Date(item.at).toISOString()">{{ dayStamp.format(item.at) }}</time>
+              </div>
+            </div>
+            <small>今天稍后统计至少 15 分钟后开始的预约。可在自习资源中切换日期查看占用时段。</small>
+          </div>
+          <label class="inline"
+            ><ToggleSwitch v-model="config.movement" aria-label="模拟读者移动" />模拟读者移动</label
+          >
+          <small>应用参数后生效。关闭可隐藏行走和乘梯的读者，预约、签到和电梯仍继续运行。</small>
           <label
             >场景配置<Select v-model="config.mode" :options="modes" @update:model-value="preset"
           /></label>
@@ -345,6 +371,39 @@ async function publish() {
   <Report v-model="reportTarget" />
 </template>
 <style scoped>
+.week-counts {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin: 6px 0;
+  gap: 3px;
+  font-size: 0.76rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.week-counts div {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+.week-counts span {
+  height: 32px;
+  display: flex;
+  align-items: flex-end;
+  width: 70%;
+  max-width: 26px;
+  background: #e0e7fa;
+  border-radius: 4px;
+}
+.week-counts i {
+  display: block;
+  background: #5753ce;
+  width: 100%;
+  border-radius: 4px;
+}
+.week-counts time {
+  color: var(--ink);
+  white-space: nowrap;
+}
 .fault {
   background: var(--soft);
   color: var(--ink);

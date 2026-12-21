@@ -18,7 +18,8 @@ import {
   BookOpen,
 } from 'lucide-vue-next'
 import { useApp, formatTime, nameOf, transitions, places, minute, skillFor } from '../store'
-import { useWork, duties } from './data'
+import AttendancePanel from './AttendancePanel.vue'
+import { useWork, stoppedByShift } from './data'
 import type { Job } from './data'
 import Report from '../map/Report.vue'
 import Photos from './Photos.vue'
@@ -78,7 +79,13 @@ const alternatives = computed(() => {
 const selectedVersion = ref(0)
 const changed = computed(() => task.value && task.value.version !== selectedVersion.value)
 const activeTask = computed(() => tasks.value.find((t) => t.status === '执行中'))
-const canUndo = (t: Job) => t.lastActor === a.user?.id && t.lastTime && a.now - t.lastTime <= 30 * minute
+const canWork = computed(() => me.value && !['休息', '下班'].includes(me.value.duty))
+const canUndo = (t: Job) =>
+  canWork.value &&
+  !stoppedByShift(t) &&
+  t.lastActor === a.user?.id &&
+  t.lastTime &&
+  a.now - t.lastTime <= 30 * minute
 const main = (t: Job) =>
   (
     ({ 待接收: '接收', 待执行: '开始', 执行中: '完成', 已暂停: '继续', 等待协助: '继续' }) as Record<
@@ -252,15 +259,9 @@ watch(
         </p>
       </div>
       <Button v-if="admin" @click="showCreate = true"><Plus />新建任务</Button>
-      <Select
-        v-else-if="me"
-        :model-value="me.duty"
-        :options="duties"
-        aria-label="工作状态"
-        :disabled="a.pending"
-        @update:model-value="(d) => a.act('duty', { id: me!.id, duty: d }, '工作状态已更新')"
-      />
+      <Tag v-else-if="me" :value="me.duty" />
     </div>
+    <AttendancePanel v-if="!admin && me" :workers="info.workers" :me="me" />
     <div v-if="!admin && me" class="between wrap workload">
       <b>未完成 {{ me.pending }} 项 · 执行中 {{ me.active }} 项</b>
       <small
@@ -335,6 +336,7 @@ watch(
           <div class="grow">
             <h3>{{ t.kind }} · {{ t.target }}</h3>
             <p>{{ t.detail }}</p>
+            <p v-if="stoppedByShift(t)" class="warning">因{{ stoppedByShift(t) }}暂停 · 进度已保留</p>
             <p v-if="t.handoff" class="warning">转派原因 · {{ t.handoff }}</p>
           </div>
           <ChevronRight />
@@ -346,7 +348,7 @@ watch(
           >
         </div>
         <div class="actions">
-          <Button v-if="!admin && main(t)" :disabled="a.pending" @click="run(t, main(t))"
+          <Button v-if="!admin && main(t)" :disabled="a.pending || !canWork" @click="run(t, main(t))"
             ><Play v-if="['开始', '继续'].includes(main(t))" /><Check v-else />{{ main(t) }}</Button
           >
           <Button
@@ -394,6 +396,11 @@ watch(
         <Tag :value="task.status" />
       </div>
       <p>{{ task.detail }}</p>
+      <div v-if="stoppedByShift(task)" class="note warn">
+        此任务因{{
+          stoppedByShift(task)
+        }}自动暂停。原报告和备品保留，可由原负责人返岗后继续或由主管转派。
+      </div>
       <div v-if="changed" class="note warn between">
         任务已更新，请重新查看。<Button text @click="view(task)">刷新</Button>
       </div>
@@ -541,7 +548,7 @@ watch(
             v-for="(_, action) in transitions[task.status]"
             :key="action"
             :severity="action === main(task) ? 'primary' : 'secondary'"
-            :disabled="a.pending"
+            :disabled="a.pending || (!canWork && action !== '申请转派')"
             @click="run(task, String(action))"
             >{{ action }}</Button
           >

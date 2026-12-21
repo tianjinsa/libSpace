@@ -207,7 +207,14 @@ export function useCamera(
   function cancel(e: PointerEvent) {
     if (pointers.delete(e.pointerId)) drag = true
   }
+  // Both canvases handle taps and drags through Pointer Events. Only cancel
+  // native actions on their host, never on the sheet, toolbar or document.
+  function preventNative(e: Event) {
+    if (e.cancelable) e.preventDefault()
+  }
   function wheel(e: WheelEvent) {
+    preventNative(e)
+    if (!e.deltaY) return
     stop()
     const p = local(e)
     pin(p, p, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : 0.0014)), 0)
@@ -231,12 +238,23 @@ export function useCamera(
   }
   onBeforeUnmount(stop)
   return {
-    down,
-    move,
-    up,
-    cancel,
-    wheel,
-    key,
+    events: {
+      pointerdown: down,
+      pointermove: move,
+      pointerup: up,
+      pointercancel: cancel,
+      lostpointercapture: cancel,
+      keydown: key,
+      wheel,
+      contextmenu: preventNative,
+      dragstart: preventNative,
+      touchstart: preventNative,
+      touchmove: preventNative,
+      // WebKit can also emit its own pinch and rotation events.
+      gesturestart: preventNative,
+      gesturechange: preventNative,
+      gestureend: preventNative,
+    },
     focus,
     overview,
     lookDown,

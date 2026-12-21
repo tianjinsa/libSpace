@@ -36,7 +36,9 @@ async function login(p, path, id) {
   await p.getByPlaceholder('输入账号').waitFor({ state: 'hidden' })
 }
 const [s, k, w] = await Promise.all([page(), page(false), page()])
-let active, target
+let active,
+  target,
+  punched = false
 try {
   await Promise.all([
     login(s, '/student/study', 'student'),
@@ -126,6 +128,13 @@ try {
   await release.click()
   await release.waitFor({ state: 'hidden' })
   active = undefined
+  await w.getByText('我的考勤').waitFor()
+  if (await button(w, '打卡上班').isVisible()) {
+    await button(w, '打卡上班').click()
+    await button(w, '打卡下班').waitFor()
+    punched = true
+  }
+  if (!(await button(w, '打卡下班').isVisible())) throw new Error('请在常规班次时间运行自动派单验收')
   const marker = '移动端验收 ' + Date.now().toString().slice(-8)
   await s.goto(root + '/student/map?id=' + target)
   await button(s, '上报').click()
@@ -156,6 +165,11 @@ try {
   console.log('工作人员手机视口接收、开始、完成、撤回、再次完成，以及学生端实时反馈通过')
 } finally {
   try {
+    if (punched && (await button(w, '打卡下班').isVisible())) {
+      await button(w, '打卡下班').click()
+      await button(w, '确认下班').click()
+      await button(w, '打卡下班').waitFor({ state: 'hidden' })
+    }
     if (active) {
       await s.goto(root + '/student/records')
       await s

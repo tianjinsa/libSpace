@@ -4,14 +4,14 @@ import { ancestors, byId, scopes, visible, sameLift } from '../../../packages/sp
 import { effects } from '../../../packages/algorithms'
 import { rows, ensure } from './db'
 import type { Conn } from './db'
-export type Topic = OverviewTopic | 'issues' | 'sim' | 'supplies'
+export type Topic = OverviewTopic | 'issues' | 'attendance' | 'sim' | 'supplies'
 export type Context = {
   c: PoolConnection
   w: World
   user: User
   now: number
   topics: Set<Topic>
-  visits?: Visit[]
+  visits?: (Visit & { booking?: string })[]
 }
 export function change(ctx: Context, ...topics: Topic[]) {
   for (const t of topics) ctx.topics.add(t)

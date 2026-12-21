@@ -12,6 +12,7 @@ import {
 import type { Place } from '../packages/spatial'
 import { route } from '../packages/algorithms'
 import { writeFileSync, mkdirSync } from 'node:fs'
+import { readingPitch } from '../packages/spatial/study'
 const issues: string[] = []
 const fixed = places.filter((p) => !['zone', 'door', 'aisle', 'window'].includes(p.kind))
 function overlap(a: Place, b: Place) {
@@ -59,6 +60,10 @@ function overlap(a: Place, b: Place) {
 for (const f of floors) {
   const list = fixed.filter((p) => p.floor === f.id)
   const warnings = new Set<string>()
+  for (const p of list.filter((p) => p.kind === 'desk' && p.design !== 'alcove')) {
+    const actual = Math.max(p.w, p.h) / (p.capacity! / (p.design === 'lamp' ? 2 : 1))
+    if (Math.abs(actual - readingPitch) > 1e-6) warnings.add('座位宽度不一致 ' + p.id)
+  }
   // p.angle points towards the approach behind a chair. Look the other way,
   // using the same world rotation as the 2D and 3D drawing code.
   const fronts = places.filter(

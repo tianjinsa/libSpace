@@ -2,12 +2,13 @@
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import * as T from 'three'
 import { makeActors } from './actors'
-import { useMotion } from './motion'
+import { useMotion, shirts } from './motion'
 import { useCamera } from './camera'
 import {
   center,
   levelOf,
   storeyHeight,
+  readerSeed,
   corners,
   byId,
   isFixture,
@@ -193,7 +194,7 @@ function roomBox(p: Place, y: number, h: number, color: string) {
 function person(x: number, z: number, p: Place, angle = 0) {
   occupantId = p.id
   const y = 2.12
-  const shirt = ['#345eae', '#d87549', '#30776d', '#7956b4'][p.id.charCodeAt(p.id.length - 1) % 4]
+  const shirt = shirts[readerSeed(p.id) % shirts.length]
   add(x, y, z, 1.12, 1.5, 0.85, shirt, p, angle)
   add(x, y + 1.19, z, 1.04, 1.13, 1.02, '#e6b593', p, 0, true)
   add(x, y + 1.5, z, 1.09, 0.7, 1.06, '#344054', p, 0, true)
@@ -819,13 +820,21 @@ function make(p: Place) {
       // The near landing faces the actual navigation node. The return flight
       // climbs back towards the hall and shares a landing with the first.
       block(0, 0, 0.08, width, 0.16, depth, color('#237065'))
-      block(0, -depth / 2 + 1.15, 1.97, width - 0.65, 3.94, 2.3, timber)
-      block(0, -depth / 2 + 1.15, 4, width - 0.65, 0.12, 2.3, edge)
+      block(
+        0,
+        -depth / 2 + 1.15,
+        storeyHeight / 4 - 0.03,
+        width - 0.65,
+        storeyHeight / 2 - 0.06,
+        2.3,
+        timber,
+      )
+      block(0, -depth / 2 + 1.15, storeyHeight / 2, width - 0.65, 0.12, 2.3, edge)
       for (const side of [-1, 1]) {
         const u = (side * (stair + 0.25)) / 2
         for (let j = 0; j < 10; j++) {
           const v = depth / 2 - 3.2 - (j + 0.5) * pitch
-          const h = side < 0 ? 0.4 * (j + 1) : 4 + 0.4 * (10 - j)
+          const h = (storeyHeight / 20) * (side < 0 ? j + 1 : 20 - j)
           block(u, v, h / 2, stair, h, pitch + 0.01, timber)
           block(u, v - side * (pitch / 2 - 0.072), h + 0.035, stair, 0.085, 0.144, edge)
           const a = side * 0.24
@@ -836,6 +845,7 @@ function make(p: Place) {
         block(side * (width / 2 - 0.21), 0, 4.94, 0.45, 0.15, depth, '#dfe6ee')
       }
       block(0, -depth / 2 + 0.18, 2.46, width, 4.92, 0.36, '#889faf')
+      block(stair / 2, depth / 2 - 1.6, storeyHeight - 0.16, stair + 0.54, 0.32, 3.2, edge)
       block(0, depth / 2 - 0.26, 0.17, 5.4, 0.07, 0.42, edge)
       break
     }
@@ -1088,13 +1098,6 @@ defineExpose({
     class="viewport three-viewport"
     aria-label="3D 楼层地图"
     tabindex="0"
-    @pointerdown="cam.down"
-    @pointermove="cam.move"
-    @pointerup="cam.up"
-    @pointercancel="cam.cancel"
-    @lostpointercapture="cam.cancel"
-    @wheel.prevent="cam.wheel"
-    @contextmenu.prevent
-    @keydown="cam.key"
+    v-on="cam.events"
   ></div>
 </template>

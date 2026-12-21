@@ -1,7 +1,15 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useApp } from '../store'
 import type { User, Task, Claim, Supply } from '../store'
-export type Worker = User & { load: number; active: number; pending: number }
+export type Worker = User & {
+  load: number
+  active: number
+  pending: number
+  started: number | null
+  planned: number | null
+  untilAt: number | null
+  endMinute: number
+}
 export type Job = Task & { lastActor?: string; lastTime?: number; handoff?: string }
 export type Movement = {
   id: string
@@ -80,5 +88,14 @@ export function useWork(query?: () => string, view?: 'team') {
   const stock = (id: string) => info.value.stocks.find((s) => s.id === id)?.name ?? id
   return { info, loading, load, me, name, stock }
 }
-export const duties = ['空闲', '工作中', '休息', '下班']
+export const clockLabel = (n: number) =>
+  String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')
+export const dutyText = (w: Worker, now: number) =>
+  w.started && w.planned && w.untilAt && w.untilAt > w.planned && w.planned <= now
+    ? '加班 · ' + w.duty
+    : w.duty
+export const stoppedByShift = (t: Job) =>
+  t.status === '已暂停' && t.lastAction?.endsWith('暂停') && t.lastAction !== '暂停'
+    ? t.lastAction.slice(0, -2)
+    : ''
 export const skills = ['维修', '图书', '保洁', '巡检']

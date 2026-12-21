@@ -32,7 +32,31 @@ try {
     await p.locator('.plan canvas').waitFor()
     await p.waitForTimeout(620)
   }
+  const checkCanvasGestures = async () => {
+    const result = await p.evaluate(() => {
+      const canvas = document.querySelector('.viewport canvas')
+      const host = getComputedStyle(canvas.closest('.viewport'))
+      const types = [
+        'touchstart',
+        'touchmove',
+        'gesturestart',
+        'gesturechange',
+        'gestureend',
+        'contextmenu',
+      ]
+      const blocked = (el) =>
+        types.filter((type) => !el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })))
+      return {
+        guarded: blocked(canvas).length === types.length,
+        outside: ['.map-toolbar', '.inspector'].flatMap((s) => blocked(document.querySelector(s))),
+        touch: host.touchAction,
+        overscroll: host.overscrollBehavior,
+      }
+    })
+    assert.deepEqual(result, { guarded: true, outside: [], touch: 'none', overscroll: 'none' })
+  }
   await go('/kiosk/map?id=F07-T016-S01')
+  await checkCanvasGestures()
   const rect = await p.locator('.plan canvas').boundingBox()
   const x = rect.x + rect.width / 2,
     y = rect.y + rect.height / 2
@@ -96,21 +120,40 @@ try {
   await touch('touchMove', [[190, 320]])
   await touch('touchMove', [[204, 296]])
   await touch('touchEnd', [])
-  await touch('touchStart', [
-    [155, 440],
-    [235, 440],
-  ])
-  for (let i = 1; i <= 6; i++)
-    await touch('touchMove', [
-      [155 - i * 12, 440 - i * 5],
-      [235 + i * 12, 440 + i * 5],
+  const pinch = async () => {
+    // Wait for the 3D confirmation overlay to finish leaving before sending touch input.
+    await p.waitForFunction(() =>
+      [155, 235].every((x) => document.elementFromPoint(x, 440)?.matches('.viewport canvas')),
+    )
+    const scale = await p.evaluate(() => visualViewport.scale)
+    const before = await zoom()
+    await touch('touchStart', [
+      [155, 440],
+      [235, 440],
     ])
-  await touch('touchEnd', [])
+    for (let i = 1; i <= 6; i++)
+      await touch('touchMove', [
+        [155 - i * 12, 440 - i * 5],
+        [235 + i * 12, 440 + i * 5],
+      ])
+    await touch('touchEnd', [])
+    await p.waitForTimeout(220)
+    const after = await zoom()
+    console.log('地图双指缩放', before, after)
+    assert.ok(after > before)
+    assert.equal(await p.evaluate(() => visualViewport.scale), scale)
+  }
+  await pinch()
   await snap('mobile')
   assert.ok((await zoom()) > 200)
   assert.equal(await p.getByTitle('关闭详情').count(), 0)
+  await p.getByRole('button', { name: '3D', exact: true }).click()
+  await p.getByRole('button', { name: '加载 3D 地图' }).click()
+  await p.locator('.three-viewport canvas').waitFor({ timeout: 15000 })
+  await checkCanvasGestures()
+  await pinch()
   assert.equal(error.length, 0)
-  console.log('手机预约弹窗和触控组合手势通过')
+  console.log('手机预约、2D 和 3D 画布手势、页面缩放与弹层隔离通过')
 } finally {
   await browser.close()
 }

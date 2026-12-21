@@ -168,10 +168,10 @@ export async function expire(ctx: Context, heartbeat: number) {
     const leaving = await rows<{ target: string }>(
       c,
       `SELECT target FROM ls_booking b JOIN ls_user u ON b.userId=u.id
-      WHERE u.bot=1 AND b.status='已签到' AND b.ends<=? AND b.ends>? ORDER BY b.id LIMIT 64`,
+      WHERE u.bot=1 AND b.status='已签到' AND b.ends<=? AND b.ends>? ORDER BY b.id`,
       [now, now - 20000],
     )
-    for (const [i, row] of leaving.entries()) visit(ctx, row.target, 'out', i * 360)
+    for (const row of leaving) visit(ctx, row.target, 'out')
   }
   const ended = await exec(
     c,

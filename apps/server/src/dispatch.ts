@@ -1,4 +1,4 @@
-import { hour, taskKinds } from '../../../packages/shared'
+import { defaultShiftEnd, hour, taskKinds } from '../../../packages/shared'
 import type { Task, User } from '../../../packages/shared'
 import { dispatch, skillFor } from '../../../packages/algorithms'
 import { change, validTarget } from './context'
@@ -6,16 +6,31 @@ import type { Context } from './context'
 import { rows, insert, uid, exec, notice, ensure, one } from './db'
 import type { Conn } from './db'
 export const unfinished = "status NOT IN ('已完成','已取消')"
-export async function workers(c: Conn) {
-  return rows<User & { load: number; active: number; pending: number }>(
+export async function workers(c: Conn, now = Date.now()) {
+  return rows<
+    User & {
+      load: number
+      active: number
+      pending: number
+      started: number | null
+      planned: number | null
+      untilAt: number | null
+      endMinute: number
+    }
+  >(
     c,
-    `SELECT u.id,u.name,u.skills,u.role,u.bot,u.duty,
- COUNT(t.id) AS pending, COALESCE(SUM(t.weight),0) AS \`load\`,COALESCE(SUM(t.status='执行中'),0) AS active FROM ls_user u
- LEFT JOIN ls_task t ON t.assignee=u.id AND t.status NOT IN ('已完成','已取消') WHERE u.role='staff' GROUP BY u.id ORDER BY u.bot,u.id`,
+    `SELECT u.id,u.name,u.skills,u.role,u.bot,
+    CASE WHEN u.bot=0 AND (s.id IS NULL OR s.untilAt<=?) THEN '下班' ELSE u.duty END duty,
+    s.started,s.planned,s.untilAt,COALESCE(sc.endMinute,?) endMinute,
+    COUNT(t.id) AS pending, COALESCE(SUM(t.weight),0) AS \`load\`,COALESCE(SUM(t.status='执行中'),0) AS active
+    FROM ls_user u LEFT JOIN ls_shift s ON s.activeUser=u.id LEFT JOIN ls_schedule sc ON sc.userId=u.id
+    LEFT JOIN ls_task t ON t.assignee=u.id AND t.status NOT IN ('已完成','已取消')
+    WHERE u.role='staff' GROUP BY u.id,s.id,sc.userId ORDER BY u.bot,u.id`,
+    [now, defaultShiftEnd],
   )
 }
 export async function choose(ctx: Context, kind: string, requested?: string) {
-  const list = await workers(ctx.c)
+  const list = await workers(ctx.c, ctx.now)
   if (requested) {
     ensure(
       list.some((w) => w.id === requested && w.skills.split(',').includes(skillFor(kind)) && !w.bot),
@@ -26,7 +41,7 @@ export async function choose(ctx: Context, kind: string, requested?: string) {
   // Pausing a simulation never hands off its work to a human without an explicit transfer.
   if (ctx.user.bot && !ctx.w.simulation.running) return null
   return dispatch(
-    list.filter((w) => !!w.bot === !!ctx.user.bot),
+    list.filter((w) => !!w.bot === !!ctx.user.bot && (!w.planned || w.planned > ctx.now)),
     kind,
   )
 }
@@ -58,7 +73,9 @@ export async function createTask(ctx: Context, task: Input) {
 export async function assignPending(ctx: Context, simulated = false) {
   const { c, now } = ctx
   if (simulated && !ctx.w.simulation.running) return 0
-  const list = (await workers(c)).filter((w) => !!w.bot === simulated)
+  const list = (await workers(c, now)).filter(
+    (w) => !!w.bot === simulated && (!w.planned || w.planned > now),
+  )
   if (!list.length) return 0
   const skills = new Set(
     list.filter((w) => ['空闲', '工作中'].includes(w.duty)).flatMap((w) => w.skills.split(',')),

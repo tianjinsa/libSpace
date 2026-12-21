@@ -14,6 +14,9 @@ export const deskStyles = {
 type Style = keyof typeof deskStyles
 const three = (n: number) => String(n).padStart(3, '0')
 
+// 0.30 m per unit. Keep a single 63 cm module for every chair and outlet,
+// irrespective of the number of seats, the orientation or the furniture style.
+export const readingPitch = 2.1
 export function readingDesk(
   add: AddPlace,
   z: Place,
@@ -23,9 +26,9 @@ export function readingDesk(
   count: number,
   style: Style,
   direction = 0,
-  pitch = 2.4,
   power = true,
 ) {
+  const pitch = readingPitch
   const code = 'T' + three(number)
   const vertical = direction === 90 || direction === 270,
     double = style === 'lamp'
@@ -182,7 +185,8 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
               ? [3, 4, 7, 9, 13, 14, 15, 32, 33, 34, 36, 37, 44, 46, 102, 103]
               : [4, 6, 9, 11, 14, 17, 18, 32, 34, 38, 41, 42, 43, 44, 102]
             ).includes(code)
-          const seats = half ? 4 : size
+          // A six-seat run leaves both cross-aisles clear in the east wing.
+          const seats = add === east ? Math.min(size, 6) : half ? 4 : size
           readingDesk(
             add,
             z,
@@ -192,7 +196,6 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
             seats,
             style,
             j ? 90 : 270,
-            add === east ? Math.min(2.65, (z === ne ? 12.68 : 14.8) / seats) : half ? 2.95 : 2.18,
             (!open || z !== westSide) && (!quiet || z !== bookEnd),
           )
         }
@@ -212,7 +215,7 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
     const z = zone(a, id, x, reverse ? 123.15 : 1, width, 9.4, title, 'window')
     for (const [i, n] of ids.entries()) {
       const cx = x + (width * (i + 0.5)) / ids.length
-      if (n) readingDesk(a, z, n, cx, y, 5, reverse ? 'wallBar' : 'bar', reverse ? 180 : 0, 2.14)
+      if (n) readingDesk(a, z, n, cx, y, 5, reverse ? 'wallBar' : 'bar', reverse ? 180 : 0)
       else
         a(b.next('SO'), 'lounge', '临窗双人软座', cx - 3.8, y - (reverse ? 2.4 : 1.75), 7.6, 3.5, z.id, {
           angle: reverse ? 180 : 0,
@@ -294,7 +297,6 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
           quiet && i !== 1 ? 8 : 6,
           quiet ? 'stall' : 'stack',
           j ? 90 : 270,
-          2.55,
         )
     }
   }
@@ -354,8 +356,7 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
       ])
       continue
     }
-    for (let j = 0; j < 3; j++)
-      readingDesk(west, sw, lampIds[i * 3 + j], 42.2 + j * 12, y, 8, 'lamp', 0, 3)
+    for (let j = 0; j < 3; j++) readingDesk(west, sw, lampIds[i * 3 + j], 42.2 + j * 12, y, 8, 'lamp')
   }
   for (const y of thematic ? [55.3, 70, 80, 94.7] : [57.4, 69, 81, 93])
     path(west, [
@@ -412,7 +413,7 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
   }
   if (quiet) {
     for (const [i, y] of [17.15, 47.85, 78.5, 113.5].entries()) {
-      readingDesk(east, i < 2 ? ne : se, 46 + i, 86.4, y, i < 2 || high ? 8 : 4, 'stack', 270, 1.585)
+      readingDesk(east, i < 2 ? ne : se, 46 + i, 86.4, y, 6, 'stack', 270)
       shelf(east, i < 2 ? ne : se, 80, y - 5.5)
     }
     path(east, [
@@ -420,7 +421,7 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
       [82.45, 123.2],
     ])
     for (const [i, y] of [78.4, 96.05].entries())
-      readingDesk(east, se, high ? 50 + i : i ? 52 : 50, 12.8, y, high ? 6 : 4, 'stall', 90, 2.24)
+      readingDesk(east, se, high ? 50 + i : i ? 52 : 50, 12.8, y, high ? 6 : 4, 'stall', 90)
     path(east, [
       [17, 62],
       [17, 123.2],
@@ -458,7 +459,6 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
             6,
             high ? 'stall' : 'stack',
             j ? 90 : 270,
-            2.08,
           )
     }
   }
