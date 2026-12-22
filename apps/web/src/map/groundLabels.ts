@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { levelOf, storeyHeight, type Place } from '../store'
+import type { Place } from '../store'
 import { mapLabelFont, mapLabelPixels, mapLabels, type MapLabel } from './mapLabels'
 
 type Piece = { matrix: T.Matrix4; sitter?: string }
@@ -149,11 +149,39 @@ type FloorLayer = {
   textures: T.Texture[]
 }
 
+function labelFootprint(labels: Drawable[]): Rect {
+  const ref = labels[0].rect
+  let minU = Infinity,
+    minV = Infinity,
+    maxU = -Infinity,
+    maxV = -Infinity
+  for (const { rect: r } of labels)
+    for (const [s, t] of [
+      [-1, -1],
+      [-1, 1],
+      [1, 1],
+      [1, -1],
+    ]) {
+      const [x, z] = at(r, s * r.halfW, t * r.halfH)
+      const dx = x - ref.x,
+        dz = z - ref.z
+      const u = dx * ref.c + dz * ref.s,
+        v = -dx * ref.s + dz * ref.c
+      minU = Math.min(minU, u)
+      maxU = Math.max(maxU, u)
+      minV = Math.min(minV, v)
+      maxV = Math.max(maxV, v)
+    }
+  const [x, z] = at(ref, (minU + maxU) / 2, (minV + maxV) / 2)
+  return rect(x, z, maxU - minU, maxV - minV, ref.c, ref.s)
+}
+
 function makeFloorLayer(
   objects: Place[],
   boxes: Piece[],
   round: Piece[],
   sphere: T.BufferGeometry,
+  surfaces: ReadonlyMap<string, number>,
 ): FloorLayer | undefined {
   const pages: Page[] = []
   const measure = document.createElement('canvas').getContext('2d')
@@ -230,35 +258,21 @@ function makeFloorLayer(
       })
     }
     if (!labels.length) continue
-    // All rows belonging to the same place share one height; the entire grouped
-    // rectangle, including the edge and gaps between lines, participates in the query.
-    const ref = labels[0].rect
-    let minU = Infinity,
-      minV = Infinity,
-      maxU = -Infinity,
-      maxV = -Infinity
-    for (const { rect: r } of labels)
-      for (const [s, t] of [
-        [-1, -1],
-        [-1, 1],
-        [1, 1],
-        [1, -1],
-      ]) {
-        const [x, z] = at(r, s * r.halfW, t * r.halfH)
-        const dx = x - ref.x,
-          dz = z - ref.z
-        const u = dx * ref.c + dz * ref.s,
-          v = -dx * ref.s + dz * ref.c
-        minU = Math.min(minU, u)
-        maxU = Math.max(maxU, u)
-        minV = Math.min(minV, v)
-        maxV = Math.max(maxV, v)
-      }
-    const [x, z] = at(ref, (minU + maxU) / 2, (minV + maxV) / 2)
-    const floorY =
-      p.kind === 'atrium' && p.design === 'void' ? -(levelOf(p.floor) - 1) * storeyHeight : 0
-    const y = support(rect(x, z, maxU - minU, maxV - minV, ref.c, ref.s), floorY) + clearance
+    // Seat numbers follow the cushion, and Z03 follows its own floor.
+    // The title of a duty office is independent of its desk text.
+    const surface = surfaces.get(p.id)
+    const dutyTitle = (label: MapLabel) =>
+      p.kind === 'office' && p.name.endsWith('值班办公室') && label.text === p.name
+    const fixed =
+      p.kind === 'atrium' && p.design === 'void'
+        ? 0
+        : p.kind === 'seat' || (p.kind === 'zone' && p.id.endsWith('-Z03'))
+          ? surface
+          : undefined
+    const supported = fixed === undefined ? labels.filter(({ label }) => !dutyTitle(label)) : []
+    const base = fixed ?? (supported.length ? support(labelFootprint(supported), 0) : 0)
     for (const { label, packed, rect: r } of labels) {
+      const y = (dutyTitle(label) ? (surface ?? 0) : base) + clearance
       const { page } = packed
       const layer = label.layer === 'car' ? 'main' : label.layer
       let vtx = page.buffers.get(layer)
@@ -348,13 +362,20 @@ export function makeGroundLabels() {
   }
   return {
     group,
-    update(key: string, objects: Place[], boxes: Piece[], round: Piece[], sphere: T.BufferGeometry) {
+    update(
+      key: string,
+      objects: Place[],
+      boxes: Piece[],
+      round: Piece[],
+      sphere: T.BufferGeometry,
+      surfaces: ReadonlyMap<string, number>,
+    ) {
       if (key === currentKey) return
       currentKey = key
       group.clear()
       current = floors.get(key)
       if (current) floors.delete(key)
-      else current = makeFloorLayer(objects, boxes, round, sphere)
+      else current = makeFloorLayer(objects, boxes, round, sphere, surfaces)
       if (!current) return
       floors.set(key, current)
       group.add(current.group)

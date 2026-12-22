@@ -58,6 +58,7 @@ let pieces: Piece[] = [],
   ready = false
 const live = makeActors(material, geometry, sphere)
 const groundLabels = makeGroundLabels()
+const labelSurfaceY = new Map<string, number>()
 let labels: ReturnType<typeof live.update> = []
 const markers = new Map<string, HTMLDivElement>()
 const projected = new T.Vector3()
@@ -244,7 +245,10 @@ function chair(p: Place, x: number, z: number, angle: number, color: string, occ
     block(i * 0.68, 0, 0.54, 0.1, 0.12, 1.24, oak)
   }
   block(0, 0, 1.08, 1.78, 0.2, 1.55, oak)
-  block(0, 0.03, 1.24, 1.6, 0.18, 1.39, color)
+  const cushionY = 1.24,
+    thickness = 0.18
+  block(0, 0.03, cushionY, 1.6, thickness, 1.39, color)
+  if (p.kind === 'seat') labelSurfaceY.set(p.id, cushionY + thickness / 2)
   block(0, -0.62, 2.18, 1.71, 0.62, 0.16, oak)
   block(0, -0.64, 2.52, 1.82, 0.13, 0.21, wood)
   block(0, -0.72, 2.2, 1.32, 0.28, 0.06, color)
@@ -255,7 +259,10 @@ function sofa(p: Place, x: number, z: number, fill: string) {
   roomBox(p, 0.5, 1, '#456e70')
   add(x + sign * 1.3, 1.65, z, 0.64, 2.38, p.h, '#477774', p)
   const end = z < center(byId.get(p.parent)!).y ? -1 : 1
-  add(x - sign * 0.31, 1.22, z - end * 0.16, 2.62, 0.49, p.h - 0.4, fill, p)
+  const cushionY = 1.22,
+    thickness = 0.49
+  add(x - sign * 0.31, cushionY, z - end * 0.16, 2.62, thickness, p.h - 0.4, fill, p)
+  labelSurfaceY.set(p.id, cushionY + thickness / 2)
   add(x, 1.45, z + end * (p.h / 2 - 0.17), p.w, 0.95, 0.34, '#517e75', p)
   add(x + sign * 0.78, 1.94, z, 0.48, 1.27, p.h - 0.045, '#7aa99c', p)
 }
@@ -386,7 +393,9 @@ function make(p: Place) {
     s = info(p, sc.state, sc.now),
     color = (base: string) => tint(p, sc, base)
   switch (p.kind) {
-    case 'zone':
+    case 'zone': {
+      const thickness = 0.05
+      if (p.id.endsWith('-Z03')) labelSurfaceY.set(p.id, thickness)
       if (p.floor === 'F01') {
         for (const t of sc.objects)
           if (t.parent === p.id && t.design === 'waiting-tea') {
@@ -397,14 +406,16 @@ function make(p: Place) {
           }
       }
       if (p.design === 'salon') {
-        roomBox(p, 0.025, 0.05, color('#eee7d7'))
+        roomBox(p, thickness / 2, thickness, color('#eee7d7'))
         for (const delta of [0, 12.7]) {
           add(x, 0.075, p.y + 6.63 + delta, 8.56, 0.08, 12.4, '#dbd1be', p)
           for (const side of [-1, 1])
             add(x + side * 3.94, 0.13, p.y + 6.63 + delta, 0.15, 0.045, 12.24, '#f6ecdb', p)
         }
-      } else roomBox(p, 0.025, 0.05, color(zoneFills[Number(p.id.slice(-2)) - 1] || '#edf2f7'))
+      } else
+        roomBox(p, thickness / 2, thickness, color(zoneFills[Number(p.id.slice(-2)) - 1] || '#edf2f7'))
       break
+    }
     case 'column':
       roomBox(p, 2.4, 4.8, '#90a3bb')
       roomBox(p, 4.84, 0.12, '#f1f6fc')
@@ -419,8 +430,7 @@ function make(p: Place) {
         span = across ? p.w : p.h,
         y = (sill + head) / 2
       roomBox(p, sill / 2, sill, '#9babbf')
-      for (const bottom of [sill, head - rail])
-        roomBox(p, bottom + rail / 2, rail, '#6e8ba7')
+      for (const bottom of [sill, head - rail]) roomBox(p, bottom + rail / 2, rail, '#6e8ba7')
       add(
         x,
         y,
@@ -748,7 +758,10 @@ function make(p: Place) {
     }
     case 'room':
     case 'office': {
-      roomBox(p, 0.08, 0.08, color('#dae5f1'))
+      const floorY = 0.08,
+        thickness = 0.08
+      roomBox(p, floorY, thickness, color('#dae5f1'))
+      if (p.kind === 'office') labelSurfaceY.set(p.id, floorY + thickness / 2)
       const layout = meetingLayout(p)
       table(p, x, z, layout.width, layout.length, '#e6cda8')
       for (const [i, spot] of layout.centers.entries()) {
@@ -939,6 +952,7 @@ function release() {
   batches.clear()
   sitters.clear()
   awaySeats = new Set()
+  labelSurfaceY.clear()
   group.clear()
   pieces = []
   heads = []
@@ -962,7 +976,7 @@ function build() {
   }
   for (const [a, b] of facadeSegments(props.scene.floor)) edge(a, b)
   for (const p of props.scene.objects) make(p)
-  groundLabels.update(props.scene.floor, props.scene.objects, pieces, heads, sphere)
+  groundLabels.update(props.scene.floor, props.scene.objects, pieces, heads, sphere, labelSurfaceY)
   for (const path of props.scene.routes) {
     for (const { x, y, angle } of arrows(path.points)) {
       for (const s of [-0.63, 0.63]) {
@@ -1024,7 +1038,10 @@ const cam = useCamera(
     camera.lookAt(x, 0, y)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    groundLabels.showDetails(scale / mapLabelPixels > mapDetailScale, scale / mapLabelPixels > mapSeatScale)
+    groundLabels.showDetails(
+      scale / mapLabelPixels > mapDetailScale,
+      scale / mapLabelPixels > mapSeatScale,
+    )
     emit('scale', pose.zoom)
     render()
   },
@@ -1071,7 +1088,13 @@ onMounted(() => {
     camera = new T.OrthographicCamera(-70, 70, 50, -50, 0.1, 800)
     const sun = new T.DirectionalLight('#fff6eb', 1.8)
     sun.position.set(-40, 92, 28)
-    scene.add(group, groundLabels.group, ...live.meshes, new T.HemisphereLight('#ffffff', '#c1cfdf', 1.8), sun)
+    scene.add(
+      group,
+      groundLabels.group,
+      ...live.meshes,
+      new T.HemisphereLight('#ffffff', '#c1cfdf', 1.8),
+      sun,
+    )
     ready = true
     resize()
     build()
