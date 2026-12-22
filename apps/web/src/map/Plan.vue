@@ -2,7 +2,8 @@
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text } from 'pixi.js'
 import type { Scene, MapViewpoint } from './model'
-import { hitTest, tint, zoneFills, zoneInks, info, meetingLayout, arrows, face } from './model'
+import { hitTest, tint, zoneFills, info, meetingLayout, arrows, face } from './model'
+import { mapDetailScale, mapLabelFont, mapLabelPixels, mapLabels, mapSeatScale } from './mapLabels'
 import { useMotion, shirts, type Motion } from './motion'
 import { useCamera } from './camera'
 import {
@@ -14,7 +15,6 @@ import {
   facadeSegments,
   rad,
   eastOrigin,
-  toEast,
   corners,
   metres,
   court,
@@ -33,7 +33,7 @@ const seated = new Map<string, Graphics>()
 let hiddenReaders = new Set<string>()
 function seatVisibility() {
   // Keep the small-scale status colours and the close-up seat numbers legible.
-  if (seatedLayer) seatedLayer.visible = drawingScale > 0.67 && drawingScale <= 1.75
+  if (seatedLayer) seatedLayer.visible = drawingScale > 0.67 && drawingScale <= mapSeatScale
 }
 type CarView = { label: Text; body: Graphics; light: Graphics }
 const liveCars = new Map<string, CarView>()
@@ -89,7 +89,7 @@ let detailLayer: Container | undefined, seatLayer: Container | undefined
 let drawingScale = 1,
   frame = 0
 const ruler = ref({ w: 0, label: '' })
-const U = 10
+const U = mapLabelPixels
 let badges: Container[] = []
 const tip = ref<{ left: number; top: number; label: string; status: string }>()
 function inspect(pt?: Point) {
@@ -134,8 +134,8 @@ const cam = useCamera(
     stage.pivot.set(pose.x * U, pose.y * U)
     stage.rotation = pose.bearing
     stage.scale.set(drawingScale)
-    if (detailLayer) detailLayer.visible = drawingScale > 1.05
-    if (seatLayer) seatLayer.visible = drawingScale > 1.75
+    if (detailLayer) detailLayer.visible = drawingScale > mapDetailScale
+    if (seatLayer) seatLayer.visible = drawingScale > mapSeatScale
     sizeBadges()
     const length = [50, 20, 10, 5, 2, 1, 0.5, 0.2].find((m) => (m * pose.scale) / metres <= 91) ?? 0.2
     ruler.value = { w: (length * pose.scale) / metres, label: length + ' 米' }
@@ -207,32 +207,25 @@ function draw() {
     g.roundRect(x * U, y * U, w * U, h * U, Math.min(r, w * 0.5, h * 0.5) * U).fill(fill)
     if (stroke) g.stroke({ color: stroke, width: line })
   }
-  function txt(
-    str: string,
-    x: number,
-    y: number,
-    size = 22,
-    color = '#475569',
-    strong = false,
-    angle = 0,
-    layer = labels,
-  ) {
-    if (g === overlay && layer === labels) layer = overlayLabels
-    const t = new Text({
-      text: str,
-      resolution: 2,
-      style: {
-        fontFamily: '"Microsoft YaHei", sans-serif',
-        fontSize: size,
-        fontWeight: strong ? 'bold' : 'normal',
-        fill: color,
-      },
-    })
-    const pt = g === wing ? toEast(x, y) : { x, y }
-    t.anchor.set(0.5)
-    t.position.set(pt.x * U, pt.y * U)
-    t.angle = angle + (g === wing ? 30 : 0)
-    layer.addChild(t)
+  function label(p: Place) {
+    for (const spec of mapLabels(p, sc)) {
+      if (spec.layer === 'car') continue
+      const t = new Text({
+        text: spec.text,
+        resolution: 2,
+        style: {
+          fontFamily: mapLabelFont,
+          fontSize: spec.size,
+          fontWeight: spec.strong ? 'bold' : 'normal',
+          fill: spec.color,
+        },
+      })
+      t.anchor.set(0.5)
+      t.position.set(spec.worldX * U, spec.worldY * U)
+      t.rotation = spec.bearing
+      const target = spec.layer === 'detail' ? detailLayer! : spec.layer === 'seat' ? seatLayer! : labels
+      target.addChild(t)
+    }
   }
   function line(x: number, y: number, xx: number, yy: number, color: string, size = 2) {
     g.moveTo(x * U, y * U)
@@ -354,16 +347,6 @@ function draw() {
       panel(0, 1.4, w - 0.48, 1.82, '#ceebe6', 0.1)
       for (let i = 0; i < 5; i++) panel(0, 0.72 + i * 0.32, w - 0.64, 0.067, '#9ec8c0', 0)
       panel(0, -1.9, w - 0.15, 2.48, ink, 0.21)
-      const d = offset(0, -1.9)
-      txt(
-        p.kind === 'entrance' ? '正门入口' : '出入口',
-        x + d.x,
-        y + d.y,
-        p.kind === 'entrance' ? 19.5 : 16,
-        '#ffffff',
-        true,
-        lateral ? 90 : 0,
-      )
       for (let i = 0; i < p.capacity!; i++) {
         const u = ((i - (p.capacity! - 1) / 2) * (w - 0.48)) / p.capacity!
         const a = offset(u, 5.05)
@@ -379,7 +362,6 @@ function draw() {
       panel(0, 0, w - 0.43, h - 0.37, color('#c8e7f6'), 0.1)
       panel(0, h / 2 - 0.38, w - 0.8, 0.49, '#638ca6')
       for (const i of [-1, 1]) panel(i * 0.79, h / 2 - 0.35, 0.57, 0.24, i < 0 ? '#60d4ff' : '#fe9b7c')
-      txt('饮水', x, y - 0.3, Math.min(17, w * 3.8), '#155475', true)
       return
     }
     if (p.design === 'tea' || p.design === 'waiting-tea') {
@@ -515,8 +497,6 @@ function draw() {
               j % 2 ? '#b0c7bd' : '#9fbdb7',
             )
           }
-          txt('中庭挑空', cx, cy - 0.88, 23, '#375668', true)
-          txt('↓  F01 庭园', cx, cy + 1.55, 15.8, '#4b6c75')
         } else {
           disk(cx, cy, 9.72, '#cfe2d1', '#fff', 2)
           for (let j = 0; j < 14; j++) {
@@ -524,8 +504,6 @@ function draw() {
             leaf(cx + Math.cos(a) * 7.5, cy + Math.sin(a) * 7.5, 1.6 + 0.31 * (j % 3))
           }
           disk(cx, cy, 5.6, active ? '#c7d2fe' : '#e9f3ed')
-          txt('一层庭园', cx, cy - 0.35, 21, '#346859', true)
-          txt('ATRIUM', cx, cy + 1.8, 12, '#477d6c')
         }
         break
       }
@@ -554,14 +532,11 @@ function draw() {
         box(x, y - 0.7, w, h + 0.7, color('#a26d28'), 0.15)
         for (let j = 0; j < 4; j++)
           line(x + 0.5 + j * 0.72, y + h - 0.35, x + 2 + j * 0.72, y + 0.35, '#edd59a', 2)
-        txt('卸货入口', cx + 1.6, cy, 18, '#fff', true)
         break
       case 'freight':
         box(x, y, w, h, color('#795e40'), 0.3)
         box(x + 0.6, y + 0.6, w - 1.2, h - 1.2, '#efe1c4', 0.15)
         line(x + 3, y, x + w - 3, y, '#d49837', 6)
-        txt('货梯', cx, cy - 1.1, 24, '#714c27', true)
-        txt(sc.floor === 'F01' ? '↓  B01' : '↑  F01', cx, cy + 1.65, 18, '#714c27')
         break
       case 'water':
       case 'gate':
@@ -573,12 +548,10 @@ function draw() {
       case 'kiosk': {
         const background = k === 'kiosk' ? '#5049c6' : '#5a7091'
         box(x, y, w, h, color(background), 0.55)
-        txt(k === 'printer' ? '打印' : '自助', cx, cy, 21, '#fff', true)
         break
       }
       case 'zone': {
-        const themed = sc.layer === '功能区域',
-          ink = zoneInks[n % zoneInks.length]
+        const themed = sc.layer === '功能区域'
         const normal =
           p.design === 'window'
             ? '#edeae1'
@@ -612,7 +585,6 @@ function draw() {
             }
         }
         if (p.design === 'freight') {
-          txt(p.name, cx, y + 36, 21, '#916638', true)
           if (sc.floor === 'F01') {
             for (const side of [-1, 1])
               line(cx + side * 5.7, y + 5, cx + side * 5.7, y + 18, '#ceac73', 2.6)
@@ -620,23 +592,6 @@ function draw() {
         } else if (p.design === 'salon') {
           for (const step of [0, 12.7])
             box(x + 1.52, y + 0.42 + step, w - 3.04, 12.45, color('#e2d7c6'), 1.1)
-        } else if (!['rooms', 'window', 'gallery'].includes(p.design || '')) {
-          const caption = (w > 33 ? 'Z' + id.slice(-2) + '  ' : '') + p.name
-          const title = w < 23 ? 16 : w < 34 ? 19.5 : 22
-          const mixed = p.design === 'study' || (p.design === 'stacks' && sc.floor !== 'F01')
-          // East captions follow the cross aisles. The western wing already carries
-          // its world offset in localY, so keep the label tied to the zone edge.
-          const captionY =
-            mixed && p.rotation
-              ? n === 1
-                ? 24.8
-                : 87.25
-              : mixed
-                ? y + (n === 0 ? -0.45 : 1.25)
-                : y + 2.04
-          if (!(mixed && w < 23)) {
-            txt(caption, cx, captionY, title, themed ? ink : '#45566f', true, 0, labels)
-          }
         }
         break
       }
@@ -672,16 +627,8 @@ function draw() {
           break
         }
         box(x, y, w, h, floorColor, 0.08)
-        if (p.design === 'landing') {
-          txt('电梯厅', cx, cy, 14.6, '#60748b', true, 0, detailLayer)
-        } else if (p.design === 'side') {
-          txt(p.name, cx, cy, 13, '#60748b', true, 90, detailLayer)
-        } else if (h > w && h > 25) {
-          const mid = sc.floor === 'B01' && h > 90 ? 131 : cy
-          txt(p.name, cx, mid, 18.4, '#5b7389', true, 90)
-        } else if (w > 45) {
+        if (p.design !== 'landing' && p.design !== 'side' && !(h > w && h > 25) && w > 45) {
           const mid = p.design === 'gallery' ? cx - 12 : cx
-          txt(p.name, mid, cy, p.design === 'gallery' ? 19.4 : 22.5, '#5c728b', true)
           for (const s of [-1, 1]) {
             const start = mid + s * w * 0.207
             line(start, cy, start + 4 * s, cy, '#8a9cb0', 3)
@@ -710,7 +657,6 @@ function draw() {
           box(x + 0.22, cy - 0.88, 1, 1.37, '#fcf8ea', 0.1, '#b19f7d', 0.7)
           box(x + 1.26, cy - 0.88, 0.93, 1.37, '#f9f6e9', 0.1)
           disk(cx + 0.62, cy - 1.8, 0.43, '#fdfbf5', '#967958', 1.2)
-          txt(id.slice(-4), cx, cy + 1.86, 10.4, active ? '#fff' : '#654e35', true, 0, detailLayer)
           break
         }
         const vertical = p.angle === 90 || p.angle === 270,
@@ -753,20 +699,10 @@ function draw() {
           }
         }
         const mp = center(p)
-        const label = new Graphics().roundRect(-20, -6.4, 40, 12.8, 2).fill('#fffdf8')
-        label.position.set(mp.x * U, mp.y * U)
-        label.rotation = p.rotation + (vertical ? -Math.PI / 2 : 0)
-        detailLayer!.addChild(label)
-        txt(
-          id.slice(-4),
-          cx,
-          cy,
-          10.6,
-          p.power ? '#0e746f' : '#51473c',
-          true,
-          vertical ? -90 : 0,
-          detailLayer,
-        )
+        const panel = new Graphics().roundRect(-20, -6.4, 40, 12.8, 2).fill('#fffdf8')
+        panel.position.set(mp.x * U, mp.y * U)
+        panel.rotation = p.rotation + (vertical ? -Math.PI / 2 : 0)
+        detailLayer!.addChild(panel)
         break
       }
       case 'seat': {
@@ -799,7 +735,6 @@ function draw() {
             0.7,
           )
         }
-        txt(id.slice(-2), cx, cy, p.design === 'sofa' ? 9.4 : 7.7, '#ffffff', true, 0, seatLayer)
         break
       }
       case 'shelf':
@@ -830,7 +765,6 @@ function draw() {
         }
         box(cx - 0.12, y + 0.1, 0.24, h - 0.2, fill, 0.02)
         box(x + 0.04, cy - 1.4, w - 0.08, 2.8, fill, 0.06)
-        txt(id.slice(-3), cx, cy, 13, '#fff', true, -90)
         break
       }
       case 'room':
@@ -881,11 +815,7 @@ function draw() {
           0.42,
           '#b89d7c',
         )
-        txt(id.slice(4), cx, cy - 0.62, 12.5, '#2c4163', true)
-        txt(p.capacity ? p.capacity + ' 人' : '办公', cx, cy + 0.85, 12.2, '#42556d')
         const dir = p.angle === 180 ? 1 : -1
-        const labelY = cy + dir * (h / 2 - 2.68)
-        txt(p.name, cx, labelY, Math.min(18.2, ((w - 1.7) * 10) / p.name.length), '#3e526f', true)
         if (k === 'room') disk(cx - 3.2, cy - dir * (h / 2 - 1.62), 0.52, color('#188a78'), '#fff', 1.3)
         break
       }
@@ -914,13 +844,14 @@ function draw() {
         })
         label.anchor.set(0.5)
         label.position.set(0, -h * 5 + 19)
+        const spec = mapLabels(p)[0]
         const name = new Text({
-          text: '电梯 ' + id.slice(-2),
+          text: spec.text,
           resolution: 2,
-          style: { fontFamily: 'Microsoft YaHei', fontSize: 16.5, fill: '#ffffff', fontWeight: 'bold' },
+          style: { fontFamily: mapLabelFont, fontSize: spec.size, fill: spec.color, fontWeight: 'bold' },
         })
         name.anchor.set(0.5)
-        name.position.set(0, h * 5 - 19)
+        name.position.set((spec.x - cx) * U, (spec.y - cy) * U)
         const light = new Graphics().roundRect(-w * 2.6, h * 5 - 4.5, w * 5.2, 5, 1.2).fill('#65ffce')
         light.rotation = (-p.angle * Math.PI) / 180
         if (p.angle === 90) light.position.x = (w - h) * 5
@@ -941,7 +872,6 @@ function draw() {
               1.9,
             )
           box(cx - 0.43, y + 0.5, 0.86, h - 4.5, '#ecf4ef', 0.16)
-          txt('楼梯间', cx, y + h - 2.4, 22, '#fff', true)
         }
         if (p.angle === 90) line(x + w - 0.2, cy - 2.6, x + w - 0.2, cy + 2.6, '#9bf4d8', 4)
         else {
@@ -965,12 +895,10 @@ function draw() {
             box(cx + edge * 10 - 3, cy + sign * 4 - 1, 6, 2, '#c4d4e2', 0.09)
             for (const s of [-1, 1]) disk(cx + edge * 10 + s * 1.46, cy + sign * 4, 0.64, '#fff')
           }
-          txt('WC  卫生间', cx, cy + sign * 2.14, 21, '#405276', true)
         }
         break
       case 'counter':
         box(x, y, w, h, color('#536c9d'), 0.5)
-        txt(p.name, cx, cy, w < 20 ? 22 : 28, '#fff', true)
         break
       case 'lounge':
         if (p.design === 'alcove') {
@@ -988,6 +916,7 @@ function draw() {
         furniture(p, color)
         break
     }
+    if (p.kind !== 'lift') label(p)
   }
   g = overlay
   for (const p of sc.objects) {
@@ -1038,8 +967,8 @@ function draw() {
     disk(end.x, end.y, 0.84, paint, '#fff', 2.3)
   }
   sizeBadges()
-  detailLayer.visible = drawingScale > 1.05
-  seatLayer.visible = drawingScale > 1.75
+  detailLayer.visible = drawingScale > mapDetailScale
+  seatLayer.visible = drawingScale > mapSeatScale
   refreshMotion()
   request()
 }

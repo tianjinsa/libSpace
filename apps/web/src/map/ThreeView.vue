@@ -4,6 +4,8 @@ import * as T from 'three'
 import { makeActors } from './actors'
 import { useMotion, shirts } from './motion'
 import { useCamera } from './camera'
+import { makeGroundLabels } from './groundLabels'
+import { mapDetailScale, mapLabelPixels, mapSeatScale } from './mapLabels'
 import {
   center,
   levelOf,
@@ -55,6 +57,7 @@ let pieces: Piece[] = [],
   alive = true,
   ready = false
 const live = makeActors(material, geometry, sphere)
+const groundLabels = makeGroundLabels()
 let labels: ReturnType<typeof live.update> = []
 const markers = new Map<string, HTMLDivElement>()
 const projected = new T.Vector3()
@@ -407,19 +410,40 @@ function make(p: Place) {
       roomBox(p, 4.84, 0.12, '#f1f6fc')
       break
     case 'window': {
-      roomBox(p, 1.3, 0.5, '#76b9d0')
-      roomBox(p, 1.65, 0.2, '#6e8ba7')
-      for (let i = 1; i <= 3; i++)
+      // The plan stores only the footprint; these elevations are from the finished floor.
+      const sill = 3,
+        head = 7,
+        rail = 0.2,
+        paneHeight = head - sill - 2 * rail,
+        across = p.w > p.h,
+        span = across ? p.w : p.h,
+        y = (sill + head) / 2
+      roomBox(p, sill / 2, sill, '#9babbf')
+      for (const bottom of [sill, head - rail])
+        roomBox(p, bottom + rail / 2, rail, '#6e8ba7')
+      add(
+        x,
+        y,
+        z,
+        across ? span - 2 * rail : 0.14,
+        paneHeight,
+        across ? 0.14 : span - 2 * rail,
+        '#76b9d0',
+        p,
+      )
+      for (let i = 0; i <= 4; i++) {
+        const along = (i / 4 - 0.5) * (span - rail)
         add(
-          p.w > p.h ? p.x + (p.w * i) / 4 : x,
-          1.42,
-          p.h > p.w ? p.y + (p.h * i) / 4 : z,
-          0.18,
-          0.8,
-          0.18,
-          '#e8f5ff',
+          x + (across ? along : 0),
+          y,
+          z + (across ? 0 : along),
+          across ? rail : p.w,
+          paneHeight,
+          across ? p.h : rail,
+          i === 0 || i === 4 ? '#6e8ba7' : '#e8f5ff',
           p,
         )
+      }
       break
     }
     case 'partition': {
@@ -938,6 +962,7 @@ function build() {
   }
   for (const [a, b] of facadeSegments(props.scene.floor)) edge(a, b)
   for (const p of props.scene.objects) make(p)
+  groundLabels.update(props.scene.floor, props.scene.objects, pieces, heads, sphere)
   for (const path of props.scene.routes) {
     for (const { x, y, angle } of arrows(path.points)) {
       for (const s of [-0.63, 0.63]) {
@@ -999,6 +1024,7 @@ const cam = useCamera(
     camera.lookAt(x, 0, y)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    groundLabels.showDetails(scale / mapLabelPixels > mapDetailScale, scale / mapLabelPixels > mapSeatScale)
     emit('scale', pose.zoom)
     render()
   },
@@ -1045,7 +1071,7 @@ onMounted(() => {
     camera = new T.OrthographicCamera(-70, 70, 50, -50, 0.1, 800)
     const sun = new T.DirectionalLight('#fff6eb', 1.8)
     sun.position.set(-40, 92, 28)
-    scene.add(group, ...live.meshes, new T.HemisphereLight('#ffffff', '#c1cfdf', 1.8), sun)
+    scene.add(group, groundLabels.group, ...live.meshes, new T.HemisphereLight('#ffffff', '#c1cfdf', 1.8), sun)
     ready = true
     resize()
     build()
@@ -1071,6 +1097,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   release()
   live.dispose()
+  groundLabels.dispose()
   for (const label of markers.values()) label.remove()
   markers.clear()
   slab?.geometry.dispose()
