@@ -10,6 +10,9 @@
   "scripts": {
     "setup:local": "node scripts/setup.mjs",
     "package": "pnpm build && node scripts/package.mjs",
+    "package:linux": "pnpm build && node scripts/package.mjs linux",
+    "package:1panel": "pnpm build && node scripts/package.mjs 1panel",
+    "package:all": "pnpm build && node scripts/package.mjs all",
     "db:audit": "tsx --env-file=.env scripts/audit.ts",
     "dev": "pnpm --parallel --filter @libspace/web --filter @libspace/server dev",
     "db:migrate": "tsx --env-file=.env apps/server/src/cli.ts migrate",

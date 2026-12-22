@@ -15,12 +15,12 @@ import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
 assert.match(version, /^\d+\.\d+\.\d+$/)
-const name = 'libspace-' + version + '-linux-x64'
+const target = process.argv[2] ?? 'linux'
+assert(['linux', '1panel', 'all'].includes(target), 'Expected linux, 1panel or all')
+const targets = target === 'all' ? ['linux', '1panel'] : [target]
 for (const f of ['.tmp', 'dist']) mkdirSync(f, { recursive: true })
 const base = mkdtempSync('.tmp/bundle-').replaceAll('\\', '/')
 assert.match(base, /^\.tmp\/bundle-[a-zA-Z0-9]+$/)
-const stage = base + '/' + name,
-  dest = stage + '/apps/server'
 const prod = base + '/runtime'
 execSync(
   'pnpm --filter @libspace/server deploy ' +
@@ -28,26 +28,6 @@ execSync(
     ' --prod --ignore-scripts --os=linux --cpu=x64 --config.node-linker=hoisted',
   { stdio: 'inherit' },
 )
-for (const f of ['package.json', 'dist', 'node_modules']) {
-  cpSync(prod + '/' + f, dest + '/' + f, {
-    recursive: true,
-    filter: (path) => {
-      const item = basename(path)
-      if (['.bin', '.pnpm', '.modules.yaml', '.pnpm-workspace-state-v1.json', '.git'].includes(item))
-        return false
-      assert(!lstatSync(path).isSymbolicLink(), '运行时不能包含外部符号链接')
-      assert(!/^(\.env|.*\.(?:exe|node|pem|key))$/i.test(item), '运行时意外文件 ' + item)
-      return true
-    },
-  })
-}
-for (const f of ['apps/web/dist', 'database/migrations', 'deploy'])
-  cpSync(f, stage + '/' + f, { recursive: true })
-if (existsSync('doc/部署.md')) cpSync('doc/部署.md', stage + '/DEPLOY.md')
-const req = createRequire(resolve(dest, 'dist/index.js'))
-for (const name of Object.keys(req('../package.json').dependencies)) {
-  assert(req.resolve(name).startsWith(resolve(dest, 'node_modules')), '运行依赖缺失 ' + name)
-}
 const licenses = Object.values(
   JSON.parse(execSync('pnpm licenses list --prod --json', { encoding: 'utf8', maxBuffer: 5e6 })),
 )
@@ -103,32 +83,90 @@ for (const pkg of licenses) {
   )
 }
 writeFileSync('doc/第三方许可.md', index.join('\n') + '\n')
-writeFileSync(stage + '/THIRD_PARTY_NOTICES.txt', contents.join('\n') + '\n')
-const filename = name + '.tar.gz'
-const out = 'dist/' + filename
-execFileSync('tar', ['-czf', out, '-C', base, name])
-const files = execFileSync('tar', ['-tzf', out], { encoding: 'utf8', maxBuffer: 16e6 })
-  .split(/\r?\n/)
-  .filter(Boolean)
-assert(
-  files.every((f) => f.startsWith(name + '/') && !/(^|\/)\.env(\.|$)|(^|\/)\.\.(\/|$)|\.pem$/.test(f)),
-)
-for (const f of [
-  'apps/web/dist/index.html',
-  'apps/server/dist/index.js',
-  'apps/server/dist/cli.js',
-  'database/migrations/006_expiry.sql',
-  'deploy/libspace.service',
-  'THIRD_PARTY_NOTICES.txt',
-])
-  assert(files.includes(name + '/' + f), f)
-const archive = readFileSync(out)
-const hash = createHash('sha256').update(archive).digest('hex')
-writeFileSync(out + '.sha256', hash + '  ' + filename + '\n')
-writeFileSync('.tmp/latest-bundle.txt', stage + '\n')
-console.log(
-  filename,
-  (archive.length / 1048576).toFixed(2) + ' MiB',
-  licenses.length + ' production packages',
-  hash,
-)
+for (const kind of targets) {
+  const panel = kind === '1panel'
+  const name = panel ? 'libspace-' + version + '-1panel' : 'libspace-' + version + '-linux-x64'
+  const stage = base + '/' + name
+  const dest = stage + '/apps/server'
+  for (const f of ['package.json', 'dist', 'node_modules']) {
+    cpSync(prod + '/' + f, dest + '/' + f, {
+      recursive: true,
+      filter: (path) => {
+        const item = basename(path)
+        if (['.bin', '.pnpm', '.modules.yaml', '.pnpm-workspace-state-v1.json', '.git'].includes(item))
+          return false
+        assert(!lstatSync(path).isSymbolicLink(), '运行时不能包含外部符号链接')
+        assert(!/^(\.env|.*\.(?:exe|node|pem|key))$/i.test(item), '运行时意外文件 ' + item)
+        return true
+      },
+    })
+  }
+  for (const f of ['apps/web/dist', 'database/migrations'])
+    cpSync(f, stage + '/' + f, { recursive: true })
+
+  const req = createRequire(resolve(dest, 'dist/index.js'))
+  for (const name of Object.keys(req('../package.json').dependencies)) {
+    assert(req.resolve(name).startsWith(resolve(dest, 'node_modules')), '运行依赖缺失 ' + name)
+  }
+  for (const doc of ['README.md']) cpSync(doc, stage + '/' + doc)
+  if (panel) {
+    const template = 'deploy/1panel/'
+    for (const file of ['start.mjs', 'db.mjs', '.env.example', 'DEPLOY-1PANEL.md'])
+      cpSync(template + file, stage + '/' + file)
+    const manifest = JSON.parse(readFileSync(template + 'package.json', 'utf8'))
+    writeFileSync(stage + '/package.json', JSON.stringify({ ...manifest, version }, null, 2) + '\n')
+    cpSync(template + 'panel-web.mjs', dest + '/dist/panel-web.mjs')
+    const entry = dest + '/dist/index.js'
+    const compiled = readFileSync(entry, 'utf8')
+    const anchor = 'register(app, publish);'
+    assert.equal(
+      compiled.split(anchor).length,
+      2,
+      'Cannot locate the API registration in the bundled server',
+    )
+    writeFileSync(
+      entry,
+      compiled.replace(anchor, anchor + "\nawait (await import('./panel-web.mjs')).mountWeb(app);"),
+    )
+  } else {
+    mkdirSync(stage + '/deploy')
+    for (const file of ['libspace.env.example', 'libspace.service', 'nginx.conf', 'start.sh'])
+      cpSync('deploy/' + file, stage + '/deploy/' + file)
+    if (existsSync('doc/部署.md')) cpSync('doc/部署.md', stage + '/DEPLOY.md')
+  }
+  writeFileSync(stage + '/THIRD_PARTY_NOTICES.txt', contents.join('\n') + '\n')
+  const filename = name + '.tar.gz'
+  const out = 'dist/' + filename
+  execFileSync('tar', ['-czf', out, '-C', base, name])
+  const files = execFileSync('tar', ['-tzf', out], { encoding: 'utf8', maxBuffer: 16e6 })
+    .split(/\r?\n/)
+    .filter(Boolean)
+  assert(
+    files.every(
+      (f) =>
+        f.startsWith(name + '/') &&
+        !/(^|\/)\.env(?:$|\.(?!example$))|(^|\/)\.\.(\/|$)|\.(?:pem|key)$/.test(f),
+    ),
+  )
+  for (const f of [
+    'apps/web/dist/index.html',
+    'apps/server/dist/index.js',
+    'apps/server/dist/cli.js',
+    'database/migrations/008_attendance.sql',
+    'THIRD_PARTY_NOTICES.txt',
+    ...(panel
+      ? ['package.json', 'start.mjs', '.env.example', 'apps/server/dist/panel-web.mjs']
+      : ['deploy/libspace.service']),
+  ])
+    assert(files.includes(name + '/' + f), f)
+  const archive = readFileSync(out)
+  const hash = createHash('sha256').update(archive).digest('hex')
+  writeFileSync(out + '.sha256', hash + '  ' + filename + '\n')
+  writeFileSync(panel ? '.tmp/latest-1panel-bundle.txt' : '.tmp/latest-bundle.txt', stage + '\n')
+  console.log(
+    filename,
+    (archive.length / 1048576).toFixed(2) + ' MiB',
+    licenses.length + ' production packages',
+    hash,
+  )
+}

@@ -6,27 +6,79 @@
 
 ![七层从南厅到东翼隔板席的路线](doc/演示/第03轮/r3-ring.png)
 
-## 在已有开发机上继续
+## 三种运行方式
 
-在仓库根目录操作。先启动 Docker Desktop，确认 mysql-dev 正在运行。已有环境保留根目录的 .env 和 data 下的 MySQL CA，库名 devdb。可先打开[健康检查](http://127.0.0.1:5173/api/health)和[公共地图](http://127.0.0.1:5173/kiosk/map)。如预览已启动，无需再开一套 API。旧版本升级先备份并执行 `pnpm db:migrate`，当前迁移至 008，已有库无需重复初始化。改源码时先停止预览进程，待 3100 和 5173 空闲后运行 `pnpm dev`。
+| 方式 | 使用文件 | 适用场景 |
+| --- | --- | --- |
+| 本地源码 | 提交包里的 `source/` | 查看、开发、重新构建 |
+| 1Panel | `libspace-1.0.0-1panel.tar.gz` | 在 1Panel 的 Node.js 运行环境部署 |
+| Linux 独立部署 | `libspace-1.0.0-linux-x64.tar.gz` | Linux x64，使用 systemd 和 Nginx |
 
-## 首次搭建本地环境
+### 方式一：本地从源码运行
 
-开发使用 Node.js 24、pnpm 12.6.0 和 Docker 内的 MySQL 8.4。准备已映射到 127.0.0.1 端口 3306 的 MySQL 容器、空库 devdb 和拥有该库权限的 devuser。默认容器名为 mysql-dev，其他名称通过 MYSQL_CONTAINER 指定。
+在源码根目录操作。推荐 Node.js 24、pnpm 12.6.0；准备 MySQL 8.4（例如 Docker Desktop 的 `mysql-dev`，映射到 `127.0.0.1:3306`），预建 `devdb` 并授予应用账号权限。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm setup:local
 ```
 
-初始化脚本从容器读取公开 CA，首次运行生成 .env 和演示凭证，保留已有配置。对照 [.env.example](.env.example) 填入本地 DB_PASSWORD。确认连接指向演示库后运行以下命令。
+按 `.env.example` 填写根目录的 `.env`，至少填写实际数据库主机、库名、账号和密码。使用项目的 Docker 本地配置时，`setup:local` 可从容器复制开发 CA，并为首次设置生成演示密码和终端授权码；已有配置不覆盖。若自行配置 MySQL，请将 CA 与 `DB_TLS` 调整为实际设置。空演示库执行一次 `pnpm db:seed`，已有库先备份再执行 `pnpm db:migrate`。随后运行：
 
 ```sh
-pnpm db:seed
 pnpm dev
 ```
 
-seed 包含 SQL 迁移和初始数据。对已有演示库执行该命令会补足至 3,200 名虚拟学生，并可能增加扩建书架的样例馆藏，保留已有业务。仅更新表结构时用 `pnpm db:migrate`。重置会清除业务记录，CLI 对 reset 另有本地环境及显式确认检查。日常接续和升级时保留现有记录。
+访问 [前端 5173](http://127.0.0.1:5173/)，API 默认监听本机 3100。确认旧预览进程没有占用端口，不要同时启动两份调度器。
+
+### 方式二：1Panel Node.js 运行环境
+
+解压 1Panel 专用包，在面板选中包含 `package.json` 的目录。选择 Node.js 24（最低 22.15）、npm、启动脚本 `start`（即 `npm run start`），应用端口 3100。依赖、前端和后端均已打包，不需要服务器安装 pnpm 或重建。默认在容器内监听 `0.0.0.0:3100`，只通过站点反代对外提供服务；配置 HTTPS 与 `/ws` 的 WebSocket 升级转发，不直接暴露应用端口。
+
+复制包内 `.env.example` 为 `.env`，或由面板注入相同变量。数据库在容器外时不能填容器的 `127.0.0.1`；使用 Azure 专用终结点时仍填其数据库域名，并从容器确认 DNS 与私网可达。证书与照片可留在发布目录的 `data/`，例如 `DB_CA=data/DigiCertGlobalRootG2.crt.pem`、`UPLOAD_DIR=./data/photos`。更新时保留原 `.env` 和实际照片存储，或把照片目录挂载到持久卷。
+
+在同一运行环境或使用相同网络、目录挂载和环境变量的一次性容器中，空演示库运行一次 `npm run db:seed`，已有库备份后运行 `npm run db:migrate`。之后启动 `start`，不要把 seed 设为常驻启动命令。部署示例：[sss.tianjinsa.top](https://sss.tianjinsa.top/)。
+
+### 方式三：Linux x64 独立部署
+
+准备 Linux x64、Node.js 24、Nginx 与 systemd，MySQL 使用独立实例或 Azure。按 [独立部署说明](doc/部署.md) 创建专用服务用户，将包解压到新的发布目录并链接至 `/opt/libspace/current`。首次从 `deploy/libspace.env.example` 建立 `/etc/libspace/libspace.env`，设置数据库连接与持久照片目录 `/var/lib/libspace/photos`。配置保存在发布物之外。
+
+在解压后的发布目录，用相同环境执行一次初始化或迁移：
+
+```sh
+# 全新空演示库，二选一
+node --env-file=/etc/libspace/libspace.env apps/server/dist/cli.js seed
+# 已初始化的库：先备份后迁移，不重新 seed
+node --env-file=/etc/libspace/libspace.env apps/server/dist/cli.js migrate
+```
+
+使用 `deploy/libspace.service` 启动进程（模板要求 `/usr/bin/node`，不同路径需调整），再以 `deploy/nginx.conf` 为模板配置域名和证书。Nginx 提供 `apps/web/dist`，将 `/api/` 与 `/ws` 代理到本机 3100。验证 `nginx -t`、站点和 `/api/health`。
+
+### 三种方式共用的数据库与环境变量
+
+| 配置项 | 填写说明 |
+| --- | --- |
+| `DB_HOST`、`DB_PORT` | 实际 MySQL 主机与端口，通常为 3306 |
+| `DB_NAME`、`DB_USER`、`DB_PASSWORD` | 预建 utf8mb4 库与账号；首次迁移需要库内 DDL 权限，运行时只保留业务所需权限 |
+| `DB_TLS`、`DB_CA` | 生产连接校验证书与主机名；仅需额外 CA 时指定证书文件。不要把 CA 私钥带入发布包 |
+| `DEMO_PASSWORD` | 空演示库初始化时使用，至少 10 字符；完成后可移除环境变量，已创建的演示账号密码不变 |
+| `KIOSK_PIN` | 签到公共终端的单独授权码，至少 6 字符 |
+| `HOST`、`PORT` | 本地和独立部署使用回环地址；1Panel 使用容器内 `0.0.0.0`；API 端口默认 3100 |
+| `UPLOAD_DIR` | 持久化照片目录，须对服务账号可写；升级前与数据库一起备份 |
+
+应用不会创建数据库，`start` 也不自动迁移或导入数据。已有数据库不要重新 seed；每次部署后先查 `/api/health`，再核对登录、预约与消息同步。包内不含本机 `.env`、认证信息、个人照片或数据库备份。
+
+## 从源码生成部署包
+
+在源码根目录安装锁定依赖后运行。需要 Node.js 24、pnpm 12.6.0 及 PATH 中可用的 `tar`。
+
+```sh
+pnpm run package:1panel    # 生成 dist/libspace-1.0.0-1panel.tar.gz
+pnpm run package:linux     # 生成 dist/libspace-1.0.0-linux-x64.tar.gz
+pnpm run package:all       # 只构建一次，同时生成两种包
+```
+
+每个包都有对应的 `.sha256` 文件；原命令 `pnpm run package` 仍生成 Linux 独立包。两种产物均包含 SQL 迁移和第三方许可说明。
 
 ## 四个入口
 
@@ -48,6 +100,6 @@ seed 包含 SQL 迁移和初始数据。对已有演示库执行该命令会补�
 - [馆员](http://127.0.0.1:5173/staff/tasks)先打卡再接单。[主管](http://127.0.0.1:5173/admin/team)可调整常规下班时间并核对考勤和任务。到点暂停执行中的任务，原经办人可选择加班继续。
 - [仿真预约统计](doc/演示/第05轮/r5-week.png)分开显示实际使用、今天稍后和未来七天的预约量。管理员可控制读者移动，首次启动后读者分批进馆，使用率会逐渐上升。
 - `pnpm check` 检查 TypeScript 和 Vue 类型。`pnpm test:layout` 检查建筑几何与主要设施可达性。`pnpm db:audit` 只读检查开发库。`pnpm test:input` 使用 Chromium 验证桌面和触屏地图操作，需先启动本地服务并准备好 Playwright 浏览器。
-- `pnpm build` 编译前后端。`pnpm run package` 在 dist 生成 Linux x64 部署包和校验值。目标机器上的安装和回滚见[部署说明](doc/部署.md)。
+- `pnpm build` 构建前后端。发布命令和配置见上文。
 
 地图使用虚构的演示建筑。疏散、故障和库存均为演示业务，未接入真实安防、门禁或电梯控制。当前验证范围和未完成项见[本轮交接](doc/交接/第05轮.md)。
