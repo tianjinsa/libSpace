@@ -292,8 +292,54 @@ export type Issue = {
   created: number
   result?: string
 }
+export const bookFields = {
+  all: '综合检索',
+  title: '书名',
+  author: '作者',
+  publisher: '出版社',
+  category: '分类',
+  isbn: 'ISBN / 版本号',
+  id: '馆藏编号',
+  shelf: '书架号',
+  summary: '内容简介',
+}
+export const bookOrders = {
+  relevance: '综合排序',
+  loans: '借阅量从高到低',
+  newest: '出版年从新到旧',
+  stock: '在架量从高到低',
+  title: '书名排序',
+  shelf: '楼层与书架',
+}
+export const bookStates = {
+  all: '全部馆藏',
+  available: '在架可借',
+  request: '可申请取书',
+  unavailable: '暂不可借',
+}
+export type BookFilters = {
+  author?: string
+  publisher?: string
+  titleWords?: string
+  yearFrom?: number
+  yearTo?: number
+  match?: 'exact' | 'contains'
+  field?: keyof typeof bookFields
+  sort?: keyof typeof bookOrders
+  state?: keyof typeof bookStates
+  category?: string
+  floor?: string
+  group?: 'title' | 'edition'
+  title?: string
+  facets?: '1'
+}
+export type BookHit = Book & { editions: number; loanCount: number }
+export type BookFacet = { category: string; floor: string; n: number }
+export type BookResults = { items: BookHit[]; total: number; facets?: BookFacet[] }
 export type Book = {
   id: string
+  publishedYear: number | null
+  simulatedYear: number
   title: string
   author: string
   category: string

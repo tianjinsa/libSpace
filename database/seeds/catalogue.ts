@@ -37,6 +37,8 @@ export function catalogue() {
     | 'author'
     | 'category'
     | 'isbn'
+    | 'publishedYear'
+    | 'simulatedYear'
     | 'publisher'
     | 'summary'
     | 'shelf'
@@ -86,6 +88,8 @@ export function catalogue() {
         author: authors[(n * 3 + offset) % authors.length],
         isbn: 'LS-2026-' + pad(n, 5),
         publisher: '智阅大学出版社',
+        publishedYear: 2000 + ((n * 7) % 27),
+        simulatedYear: 1,
         summary:
           '本馆模拟馆藏，收录' + category + '领域的主题阅读、背景资料与延伸书目。版本号 ' + id + '。',
         shelf: p?.id ?? null,

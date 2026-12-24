@@ -5,6 +5,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Type as T } from '@sinclair/typebox'
 import type { TSchema, Static } from '@sinclair/typebox'
 import {
+  bookFields,
+  bookStates,
+  bookOrders,
+  type BookFilters,
   readerLimit,
   overviewTopics,
   libraryDay,
@@ -33,9 +37,9 @@ import {
   movePlan,
   requestBook,
   restock,
-  searchBooks,
   storageContents,
 } from './books'
+import { searchBooks } from './catalogue'
 import { createTask, workers } from './dispatch'
 import {
   adjustSupply,
@@ -205,7 +209,21 @@ export function register(app: FastifyInstance, publish: Publish) {
     {
       schema: {
         querystring: obj({
-          q: opt(T.String({ maxLength: 80 })),
+          q: opt(T.String({ maxLength: 160 })),
+          field: opt(choice(Object.keys(bookFields))),
+          match: opt(choice(['exact', 'contains'])),
+          state: opt(choice(Object.keys(bookStates))),
+          sort: opt(choice(Object.keys(bookOrders))),
+          author: opt(str(80)),
+          publisher: opt(str(100)),
+          titleWords: opt(str(160)),
+          yearFrom: opt(num(1000, 9999)),
+          yearTo: opt(num(1000, 9999)),
+          category: opt(str(60)),
+          floor: opt(choice(['internal', 'F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08'])),
+          title: opt(str(160)),
+          group: opt(choice(['title', 'edition'])),
+          facets: opt(choice(['1'])),
           shelf: opt(id),
           page: opt(num(1, 10000)),
           id: opt(id),
@@ -213,8 +231,8 @@ export function register(app: FastifyInstance, publish: Publish) {
       },
     },
     async (req) => {
-      const { q, shelf, page, id } = query(req)
-      return searchBooks(db, q, shelf, Number(page || 1), id)
+      const { q, shelf, page, id, ...filters } = query(req)
+      return transaction((c) => searchBooks(c, q, shelf, Number(page || 1), id, filters as BookFilters))
     },
   )
   app.get('/api/me', async (req) => {
@@ -470,6 +488,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       title: str(160),
       author: str(80),
       publisher: str(100),
+      publishedYear: opt(num(1000, 9999)),
       summary: str(500),
       category: str(60),
       isbn: str(60),

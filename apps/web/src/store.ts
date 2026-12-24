@@ -122,7 +122,7 @@ export const useApp = defineStore('app', () => {
   function link(p: Page, query: Record<string, string> = {}) {
     if (p === 'map') {
       const from = page.value === 'map' ? route.query.from : page.value
-      if (from === 'study' || from === 'records') query = { ...query, from }
+      if (from === 'study' || from === 'records' || from === 'books') query = { ...query, from }
     }
     return { path: '/' + role.value + '/' + p, query }
   }

@@ -168,7 +168,7 @@ const canvas = ref<{
   scale = ref(1),
   drawer = ref<HTMLElement>()
 const source = computed(() =>
-  r.query.from === 'study' || r.query.from === 'records' ? r.query.from : '',
+  r.query.from === 'study' || r.query.from === 'records' || r.query.from === 'books' ? r.query.from : '',
 )
 function returnToSource() {
   if (!source.value) return
@@ -492,7 +492,13 @@ async function closePlace() {
       <div class="map-toolbar">
         <button v-if="source && !escape" class="return-link" @click="returnToSource">
           <ArrowLeft />{{
-            source === 'records' ? '返回记录' : a.role === 'student' ? '返回预约' : '返回资源'
+            source === 'books'
+              ? '返回检索'
+              : source === 'records'
+                ? '返回记录'
+                : a.role === 'student'
+                  ? '返回预约'
+                  : '返回资源'
           }}
         </button>
         <div class="search lookup grow">

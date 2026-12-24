@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { computed, ref, defineAsyncComponent } from 'vue'
+import CatalogueSearch from './CatalogueSearch.vue'
+import BookMatch from './BookMatch.vue'
+import { useCatalogue } from './catalogue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowLeft,
+  Layers,
   Search,
   MapPin,
   BookOpen,
@@ -13,7 +18,7 @@ import {
   BookMarked,
 } from 'lucide-vue-next'
 import Paginator from 'primevue/paginator'
-import { useApp, nameOf, effects } from '../store'
+import { useApp, nameOf } from '../store'
 import type { Book } from '../store'
 const Machine = defineAsyncComponent(() => import('./Machine.vue'))
 const machine = ref<Book>()
@@ -22,13 +27,33 @@ const a = useApp(),
   route = useRoute(),
   router = useRouter(),
   admin = computed(() => a.role === 'admin')
-const q = ref(String(route.query.q || '')),
-  page = ref(1),
-  items = ref<Book[]>([]),
-  total = ref(0),
-  selected = ref<Book>(),
-  loading = ref(false),
-  manager = ref(false)
+const {
+  form,
+  yearError,
+  items,
+  page,
+  selected,
+  comparison,
+  facets,
+  editionCount,
+  total,
+  grouped,
+  loading,
+  failed,
+  pickupClosed,
+  closed,
+  status,
+  load,
+  search,
+  clearFilter,
+  update,
+  go,
+  locate,
+  compare,
+  previous,
+} = useCatalogue()
+const manager = ref(false),
+  managedBook = ref<Book>()
 const palette = ['#354e7c', '#23685f', '#805440', '#5b5393', '#34668d', '#7f4956', '#355d66', '#506289']
 function machineDone() {
   selected.value = undefined
@@ -42,56 +67,21 @@ function location(b: Book) {
     ? b.shelf + ' · ' + b.tier + (b.span > 1 ? '–' + (b.tier + b.span - 1) : '') + ' 层'
     : '内部馆藏'
 }
-const closed = (b: Book) => effects(b.shelf || 'F01-SV002', a.state).blocked
-const openedDeep = ref(false)
-watch(
-  () => route.query.id,
-  () => (openedDeep.value = false),
-)
-let seq = 0,
-  timer: number
-async function load() {
-  const request = ++seq
-  loading.value = true
-  try {
-    const id = route.query.id
-    const params = new URLSearchParams(
-      id ? { id: String(id) } : { q: q.value.trim(), page: String(page.value) },
-    )
-    const data = await a.api<{ items: Book[]; total: number }>('books?' + params)
-    if (request !== seq) return
-    items.value = data.items
-    total.value = data.total
-    if (id && (selected.value || !openedDeep.value)) {
-      selected.value = data.items[0]
-      openedDeep.value = true
-    } else if (selected.value) selected.value = items.value.find((b) => b.id === selected.value?.id)
-  } catch (e) {
-    a.error(e)
-  } finally {
-    if (request === seq) loading.value = false
-  }
+function sameAuthor(book: Book) {
+  update({
+    q: book.author,
+    field: 'author',
+    category: '',
+    floor: '',
+    state: 'all',
+    exact: true,
+    author: '',
+    publisher: '',
+    titleWords: '',
+    yearFrom: '',
+    yearTo: '',
+  })
 }
-function search() {
-  clearTimeout(timer)
-  page.value = 1
-  if (route.query.id) void router.replace(a.link('books'))
-  else void load()
-}
-function scrollUp() {
-  document.querySelector('.page')?.scrollTo(0, 0)
-}
-function clearFilter() {
-  q.value = ''
-  selected.value = undefined
-  search()
-}
-watch(q, () => {
-  clearTimeout(timer)
-  timer = window.setTimeout(search, 320)
-})
-watch(() => [a.stamp('books'), route.query.id], load, { immediate: true })
-onBeforeUnmount(() => clearTimeout(timer))
 async function take(b: Book, hold: boolean) {
   if (
     await a.act(
@@ -103,7 +93,7 @@ async function take(b: Book, hold: boolean) {
     selected.value = undefined
 }
 function manage(b?: Book) {
-  selected.value = b
+  managedBook.value = b
   manager.value = true
 }
 function done() {
@@ -119,7 +109,9 @@ function done() {
         <h1>{{ admin ? '馆藏管理' : '图书检索' }}</h1>
         <p>
           {{
-            admin ? '管理公开书架、内部书库与馆藏副本。' : '查找馆藏、查看可借数量，跟随地图到达书架。'
+            admin
+              ? '管理公开书架、内部书库与馆藏副本。'
+              : '多个关键词用空格分隔，例如“人工智能 林晓”。合并同名时，库存和借阅量按当前版本显示。'
           }}
         </p>
       </div>
@@ -132,79 +124,153 @@ function done() {
         ><BookMarked />我的借阅</Button
       >
     </div>
-    <form class="book-search row" @submit.prevent="search">
-      <div class="search grow">
-        <Search /><InputText
-          v-model="q"
-          maxlength="80"
-          type="search"
-          placeholder="搜索书名、作者、分类、ISBN 或馆藏编号"
-          aria-label="图书检索"
-        />
+    <div class="catalogue-body" :class="{ split: !comparison }">
+      <CatalogueSearch
+        v-if="!comparison"
+        :form="form"
+        :facets="facets"
+        :total="total"
+        :editions="editionCount"
+        :loading="loading"
+        :deep="!!route.query.id"
+        @toggle="form.expanded = !form.expanded"
+        @update="update"
+        @search="search"
+        @clear="clearFilter"
+      />
+      <div v-else class="comparison-head panel">
+        <Button text size="small" @click="previous"><ArrowLeft />返回检索结果</Button>
+        <h2>《{{ comparison.title }}》</h2>
+        <span>符合当前条件的 {{ total }} 个版本</span>
       </div>
-      <Button type="submit" :loading="loading">搜索</Button>
-      <Button v-if="route.query.id" severity="secondary" outlined @click="clearFilter">全部馆藏</Button>
-    </form>
-    <div class="between wrap">
-      <strong>共 {{ total }} 种馆藏</strong>
-      <small>在架数随借阅和上架任务实时更新</small>
-    </div>
-    <div class="book-grid">
-      <article v-for="b in items" :key="b.id" class="book panel">
-        <button class="book-face" @click="selected = b">
-          <span class="cover" :style="{ backgroundColor: paint(b) }"
-            ><small>{{ b.category }}</small
-            ><strong>{{ b.title }}</strong
-            ><Library /><i>LIBSPACE</i></span
-          >
-          <div class="stack gap6 grow">
-            <b class="book-title">{{ b.title }}</b>
-            <small>{{ b.author }} 著 · {{ b.category }}</small>
-            <small>{{ b.publisher }}</small>
-            <div class="row wrap gap6">
-              <Tag
-                :severity="
-                  closed(b) ? 'secondary' : b.available ? 'success' : b.storage ? 'info' : 'warn'
-                "
-                :value="
-                  closed(b)
-                    ? '暂停开放'
-                    : b.available
-                      ? '在架 ' + b.available + ' 册'
-                      : b.storage
-                        ? '可申请取书'
-                        : '暂无可借'
-                "
-              /><small>馆藏 {{ b.total }} 册</small>
-            </div>
-          </div>
-        </button>
-        <div class="between book-actions">
-          <button v-if="b.shelf" class="plain" @click="a.locate(b.shelf, false, b.tier)">
-            <MapPin />{{ location(b) }}
-          </button>
-          <small v-else>内部馆藏 · 一层领取</small>
-          <Button size="small" text @click="selected = b">详情<ChevronRight /></Button>
+      <section aria-label="馆藏检索结果" class="catalogue-results">
+        <div v-if="yearError" role="alert" class="note warn">{{ yearError }}</div>
+        <div v-else-if="failed" class="empty">
+          暂时无法读取馆藏，请稍后重试。<Button outlined @click="load">重新加载</Button>
         </div>
-      </article>
+        <div v-else-if="!items.length" class="empty">
+          <BookOpen />
+          <template v-if="loading">正在查找馆藏…</template>
+          <template v-else>
+            <strong>{{ route.query.id ? '找不到这条馆藏记录' : '没有匹配的图书' }}</strong>
+            <span v-if="!route.query.id">试试缩短关键词，或放宽分类、楼层和状态限制。</span>
+            <div class="actions">
+              <Button v-if="comparison" text @click="previous">返回检索结果</Button>
+              <Button v-else-if="form.exact && form.q" outlined @click="update({ exact: false })"
+                >改为模糊检索</Button
+              >
+              <Button
+                v-else-if="form.category || form.floor || form.state !== 'all'"
+                outlined
+                @click="update({ category: '', floor: '', state: 'all' })"
+                >仅保留关键词</Button
+              >
+              <Button text @click="clearFilter">查看全部馆藏</Button>
+            </div>
+          </template>
+        </div>
+        <div v-else class="book-grid" :class="{ comparing: comparison }" :aria-busy="loading">
+          <article v-for="b in items" :key="b.id" class="book panel">
+            <div class="book-info">
+              <button class="book-face" @click="selected = b">
+                <span class="cover" :style="{ backgroundColor: paint(b) }" aria-hidden="true">
+                  <small>{{ b.category }}</small><strong>{{ b.title }}</strong> <Library /><i
+                    >LIBSPACE</i
+                  >
+                </span>
+                <div class="metadata grow">
+                  <span class="book-title"
+                    ><BookMatch :text="b.title" :form="form" field="title"
+                  /></span>
+                  <span class="author"
+                    ><BookMatch :text="b.author" :form="form" field="author" /> 著
+                    <span class="sep">·</span
+                    ><BookMatch :text="b.category" :form="form" field="category"
+                  /></span>
+                  <small
+                    ><BookMatch :text="b.publisher" :form="form" field="publisher" /> ·
+                    {{
+                      b.publishedYear
+                        ? b.publishedYear + ' 年' + (b.simulatedYear ? '（模拟）' : '')
+                        : '出版年未知'
+                    }}</small
+                  >
+                  <small class="identifier"
+                    ><BookMatch :text="b.isbn" :form="form" field="isbn" /><span
+                      v-if="
+                        form.field === 'id' ||
+                        admin ||
+                        comparison ||
+                        b.id.toLowerCase() === form.q.trim().toLowerCase()
+                      "
+                    >
+                      · <BookMatch :text="b.id" :form="form" field="id" /></span
+                  ></small>
+                </div>
+              </button>
+              <p v-if="form.field === 'summary' && form.q" class="excerpt">
+                <BookMatch :text="b.summary" :form="form" field="summary" />
+              </p>
+              <div class="availability">
+                <span
+                  class="status"
+                  :class="{
+                    ready: b.available && !closed(b),
+                    request: (!b.available || closed(b)) && b.storage && !pickupClosed,
+                  }"
+                  >{{ status(b) }}</span
+                >
+                <small class="loan-count" title="当前版本累计借阅次数，含已归还记录"
+                  >累计借阅 {{ b.loanCount }} 次</small
+                >
+                <button v-if="grouped && b.editions > 1" class="versions" @click="compare(b)">
+                  <Layers />对比 {{ b.editions }} 个版本<ChevronRight />
+                </button>
+              </div>
+            </div>
+            <div class="stock" aria-label="当前版本库存">
+              <span
+                >馆藏 <b>{{ b.total }}</b></span
+              >
+              <span
+                >在架 <b>{{ b.available }}</b></span
+              >
+              <span
+                >可申请 <b>{{ pickupClosed ? 0 : b.storage }}</b></span
+              >
+              <span
+                >借出 <b>{{ b.borrowed }}</b></span
+              >
+            </div>
+            <div class="book-actions">
+              <button v-if="b.shelf" class="plain location" @click="locate(b)">
+                <MapPin /><span>{{ location(b) }}</span>
+              </button>
+              <small v-else>内部馆藏 · 一层领取</small>
+              <div class="row gap6">
+                <button
+                  v-if="b.shelf"
+                  class="plain route"
+                  @click="locate(b, true)"
+                  :aria-label="'查看路线 ' + b.id"
+                >
+                  <Route />路线
+                </button>
+                <Button size="small" text @click="selected = b">详情<ChevronRight /></Button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <Paginator
+          v-if="total > 18 && !failed && !yearError"
+          :first="(page - 1) * 18"
+          :rows="18"
+          :total-records="total"
+          :page-link-size="3"
+          @page="go($event.page + 1)"
+        />
+      </section>
     </div>
-    <div v-if="!loading && !items.length" class="empty">
-      <BookOpen />没有匹配的图书<Button text @click="clearFilter">查看全部馆藏</Button>
-    </div>
-    <Paginator
-      v-if="total > 18"
-      :first="(page - 1) * 18"
-      :rows="18"
-      :total-records="total"
-      :page-link-size="3"
-      @page="
-        (e) => {
-          page = e.page + 1
-          load()
-          scrollUp()
-        }
-      "
-    />
   </div>
   <Dialog
     modal
@@ -222,19 +288,28 @@ function done() {
         >
         <div class="stack gap6 grow">
           <h2>{{ selected.title }}</h2>
-          <p>{{ selected.author }} 著</p>
+          <div class="row wrap gap6">
+            <span>{{ selected.author }} 著</span>
+            <button class="versions" @click="sameAuthor(selected)"><Search />同作者馆藏</button>
+          </div>
           <small>{{ selected.publisher }} · {{ selected.category }}</small
-          ><small>版本号 {{ selected.isbn }}</small
+          ><small
+            >出版年份 {{ selected.publishedYear ?? '未知'
+            }}{{ selected.simulatedYear ? '（模拟）' : '' }}</small
+          ><small>ISBN / 版本号 {{ selected.isbn }}</small
           ><small>编号 {{ selected.id }}</small>
         </div>
       </div>
       <p class="muted">{{ selected.summary }}</p>
+      <small v-if="'loanCount' in selected"
+        >本版本累计借阅 {{ selected.loanCount }} 次，含已归还记录。</small
+      >
       <div class="book-stats">
         <div
           v-for="[k, v] in [
             ['馆藏', selected.total],
             ['在架', selected.available],
-            ['可申请', selected.storage],
+            ['可申请', pickupClosed ? 0 : selected.storage],
             ['借出', selected.borrowed],
           ]"
           :key="k"
@@ -243,6 +318,7 @@ function done() {
           <strong>{{ v }}</strong><small>{{ k }}</small>
         </div>
       </div>
+      <p v-if="pickupClosed" class="note warn">一层图书领取台暂停开放，暂时无法申请内部取书。</p>
       <small v-if="admin"
         >待上架 {{ selected.pending }} · 补货预留 {{ selected.incoming }} · 预留和待领取
         {{ selected.held }} · 暂不可用 {{ selected.damaged }} · 公开分配
@@ -251,10 +327,8 @@ function done() {
       <div v-if="selected.shelf" class="stack gap10">
         <b>{{ nameOf(selected.shelf) }} · {{ location(selected) }}</b>
         <div class="actions">
-          <Button severity="secondary" outlined @click="a.locate(selected.shelf, false, selected.tier)"
-            ><MapPin />书架定位</Button
-          >
-          <Button severity="secondary" outlined @click="a.locate(selected.shelf, true, selected.tier)"
+          <Button severity="secondary" outlined @click="locate(selected)"><MapPin />书架定位</Button>
+          <Button severity="secondary" outlined @click="locate(selected, true)"
             ><Route />查看路线</Button
           >
         </div>
@@ -281,7 +355,10 @@ function done() {
           @click="machine = selected"
           >借还机借书</Button
         >
-        <Button :disabled="!selected.storage || a.pending" outlined @click="take(selected, true)"
+        <Button
+          :disabled="!selected.storage || pickupClosed || a.pending"
+          outlined
+          @click="take(selected, true)"
           >申请内部取书</Button
         >
       </div>
@@ -296,42 +373,272 @@ function done() {
     @close="machine = undefined"
     @done="machineDone"
   />
-  <Manager v-if="manager" :book="selected" @close="done" />
+  <Manager v-if="manager" :book="managedBook" @close="done" />
 </template>
 <style scoped>
-.book-search {
-  padding: 14px;
-  background: white;
-  border-radius: 14px;
-  border: 1px solid var(--line);
+.catalogue {
+  container: catalogue / inline-size;
+  gap: 18px;
 }
-.book-search .p-button {
-  height: 40px;
-  padding: 0 22px;
+.catalogue-body,
+.catalogue-results {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: inherit;
 }
+.book-dialog .form {
+  overflow-wrap: anywhere;
+}
+
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(315px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
   gap: 16px;
 }
 .book {
-  gap: 15px;
-  padding: 18px 18px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 18px 18px 9px;
   transition: border-color 0.15s;
 }
 .book:hover {
-  border-color: #bcc5ef;
+  border-color: #bbc5ed;
+}
+.book-info {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
 }
 .book-face {
+  display: flex;
+  flex: 1;
+  gap: 17px;
+  background: none;
+  border: 0;
+  padding: 0;
+  align-items: flex-start;
+  text-align: left;
+  min-width: 0;
+  color: inherit;
+}
+.metadata {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.metadata .book-title {
+  font-size: 1.17rem;
+  color: var(--ink);
+  font-weight: 650;
+  line-height: 1.45;
+}
+.book-face:hover .book-title {
+  color: var(--primary);
+}
+.author {
+  color: #475569;
+  line-height: 1.55;
+}
+.sep {
+  padding: 0 6px;
+  color: #94a3b8;
+}
+.identifier {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.excerpt {
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.availability,
+.versions,
+.status,
+.stock,
+.book-actions,
+.stock span {
+  display: flex;
+  align-items: center;
+}
+.availability,
+.book-actions {
+  justify-content: space-between;
+  gap: 4px;
+}
+.loan-count {
+  margin-right: auto;
+  margin-left: 6px;
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+.availability {
+  flex-wrap: wrap;
+}
+.status,
+.versions {
+  font-size: 0.91rem;
+  font-weight: 550;
+  gap: 6px;
+  white-space: nowrap;
+}
+.status {
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 4px 9px;
+  border-radius: 6px;
+}
+.status:before {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status.ready {
+  background: #ecfdf5;
+  color: #047857;
+}
+.status.request {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.versions {
   border: 0;
   background: none;
-  display: flex;
-  gap: 17px;
-  padding: 0;
-  text-align: left;
+  padding: 5px 0 5px 4px;
+  color: var(--primary);
+}
+.versions:hover {
+  text-decoration: underline;
+}
+.versions svg,
+.book-actions .lucide {
+  width: 15px;
+  height: 15px;
+}
+.stock {
+  padding: 11px 0;
+  background: #f6f8fc;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  color: #64748b;
+  justify-content: space-evenly;
+  font-variant-numeric: tabular-nums;
+}
+.stock span {
+  gap: 5px;
+  justify-content: center;
+  flex: auto;
+  white-space: nowrap;
+}
+.stock span + span {
+  border-left: 1px solid #dce3ed;
+}
+.stock b {
+  color: #24364e;
+  font-size: 1rem;
+}
+.book-actions {
+  border-top: 1px solid #edf1f7;
+  padding-top: 5px;
+  flex-wrap: wrap;
+}
+.book-actions .plain {
+  font-size: 0.91rem;
+  gap: 5px;
+  padding: 7px 3px;
+}
+.book-actions .location {
+  padding-left: 0;
+  color: #465c78;
+}
+.book-actions .location:hover {
+  color: var(--primary);
+}
+.book-actions .p-button {
+  padding-inline: 5px;
+  gap: 3px;
+}
+.comparison-head {
+  flex-direction: row;
   align-items: center;
-  color: inherit;
-  min-width: 0;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+.comparison-head h2 {
+  overflow-wrap: anywhere;
+}
+.comparison-head span {
+  color: var(--muted);
+}
+.comparing {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+@container catalogue (min-width: 960px) {
+  .comparing .book {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(255px, 1fr) minmax(260px, 1fr);
+    align-items: center;
+    gap: 18px;
+    padding: 14px 20px;
+  }
+  .comparing .book-actions {
+    border: 0;
+    padding: 0;
+    justify-content: flex-end;
+    gap: 14px;
+  }
+  .comparing .book-info {
+    gap: 4px;
+    position: relative;
+  }
+  .comparing .cover {
+    width: 64px;
+    height: 93px;
+  }
+  .comparing .metadata {
+    gap: 2px;
+  }
+  .comparing .book-title {
+    display: none;
+  }
+  .comparing .availability {
+    padding-left: 81px;
+  }
+  .comparing .book-face {
+    position: relative;
+    padding-left: 81px;
+  }
+  .comparing .book-info {
+    min-height: 96px;
+    justify-content: center;
+  }
+  .comparing .cover {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+  .comparing .excerpt {
+    padding-left: 81px;
+  }
+  .comparing .metadata {
+    flex: 1;
+  }
+  .comparing .status {
+    font-size: 0.84rem;
+    padding: 2px 6px;
+  }
+  .comparing .identifier {
+    overflow-wrap: anywhere;
+  }
 }
 .cover {
   width: 84px;
@@ -396,22 +703,6 @@ function done() {
 .cover.large strong {
   font-size: 15px;
 }
-.book-title {
-  font-size: 1.12rem;
-  overflow-wrap: anywhere;
-}
-.book-actions {
-  border-top: 1px solid #edf1f7;
-  padding-top: 9px;
-}
-.book-actions .plain {
-  font-size: 0.89rem;
-  padding-left: 0;
-  gap: 6px;
-}
-.book-actions .lucide {
-  width: 15px;
-}
 .book-stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -421,25 +712,163 @@ function done() {
   border-radius: 10px;
 }
 @media (max-width: 560px) {
-  .book-search {
-    padding: 9px;
-    gap: 8px;
-  }
-  .book-search .p-button {
-    padding: 0 12px;
+  .catalogue {
+    gap: 12px;
   }
   .book-grid {
     gap: 12px;
   }
   .book {
-    padding: 14px 14px 8px;
+    padding: 14px 14px 7px;
+    gap: 10px;
+  }
+  .book-face {
+    gap: 14px;
   }
   .cover {
     width: 76px;
     height: 108px;
   }
   .book-actions .plain {
-    font-size: 0.84rem;
+    font-size: 0.85rem;
+  }
+  .book-actions .row {
+    gap: 2px;
+  }
+  .metadata {
+    gap: 3px;
+  }
+  .metadata .book-title {
+    font-size: 1.08rem;
+  }
+  .section-head p {
+    display: none;
+  }
+  .comparison-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+@media (max-width: 365px) {
+  .book {
+    padding-inline: 10px;
+  }
+  .book-actions .plain {
+    font-size: 0.82rem;
+  }
+  .book-actions .route .lucide {
+    display: none;
+  }
+  .book-actions .p-button {
+    padding-inline: 2px;
+  }
+  .stock span {
+    gap: 3px;
+  }
+}
+/* Measure the space left by the application navigation, including the admin rail. */
+@container catalogue (min-width: 960px) {
+  .catalogue-body.split {
+    display: grid;
+    grid-template-columns: clamp(300px, 26cqi, 336px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    gap: 12px 22px;
+  }
+  .split .catalogue-results {
+    grid-column: 2;
+  }
+  .split .book-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .split .book {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(256px, 24cqi, 304px);
+    align-items: center;
+    padding: 18px 20px;
+    gap: 12px 22px;
+  }
+  .split .book-info {
+    grid-row: 1/3;
+    position: relative;
+    justify-content: center;
+    gap: 8px;
+    min-height: 118px;
+    padding-left: 96px;
+  }
+  .split .book-face {
+    flex: none;
+  }
+  .split .cover {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 80px;
+    height: 114px;
+  }
+  .split .metadata {
+    gap: 3px;
+  }
+  .split .availability {
+    justify-content: flex-start;
+    gap: 8px 14px;
+  }
+  .split .loan-count {
+    margin: 0;
+  }
+  .split .stock {
+    align-self: end;
+    padding: 12px 0;
+  }
+  .split .stock span {
+    flex-direction: column-reverse;
+    gap: 4px;
+  }
+  .split .stock b {
+    font-size: 1.13rem;
+  }
+  .split .book-actions {
+    align-self: start;
+    border: 0;
+    padding: 0;
+  }
+  .split .book-actions .row {
+    gap: 9px;
+  }
+  .split .book-actions .plain {
+    padding-inline: 0;
+  }
+  .split .book-actions .p-button {
+    padding-right: 0;
+  }
+}
+@container catalogue (min-width: 960px) and (max-width: 1099px) {
+  .split .book {
+    padding: 16px;
+    column-gap: 14px;
+  }
+  .split .book-info {
+    padding-left: 81px;
+  }
+  .split .cover {
+    width: 70px;
+    height: 106px;
+    padding: 10px 6px 7px 11px;
+  }
+  .split .cover strong {
+    font-size: 11px;
+  }
+  .split .versions {
+    font-size: 0.86rem;
+    gap: 3px;
+  }
+  .split .availability {
+    gap: 5px 8px;
+  }
+  .split .book-actions .plain {
+    font-size: 0.86rem;
   }
 }
 </style>

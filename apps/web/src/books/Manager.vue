@@ -12,6 +12,7 @@ const form = reactive({
   author: '',
   isbn: '',
   publisher: '',
+  publishedYear: null as number | null,
   category: categories[0],
   summary: '',
   quantity: 5,
@@ -43,7 +44,7 @@ async function save() {
         ? 'restock'
         : 'copies'
   const data = !b
-    ? form
+    ? { ...form, publishedYear: form.publishedYear ?? undefined }
     : path === 'allocate'
       ? {
           id: b.id,
@@ -93,6 +94,14 @@ onMounted(async () => {
           <label>版本号 / ISBN<InputText v-model="form.isbn" required maxlength="60" /></label
           ><label>出版信息<InputText v-model="form.publisher" required maxlength="100" /></label>
         </div>
+        <label
+          >出版年份（可选）<InputNumber
+            v-model="form.publishedYear"
+            :use-grouping="false"
+            :min="1000"
+            :max="9999"
+            placeholder="未知可留空"
+        /></label>
         <label>简介<Textarea v-model="form.summary" required maxlength="500" rows="3" /></label>
         <div class="two">
           <label

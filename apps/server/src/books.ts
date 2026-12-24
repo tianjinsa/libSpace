@@ -17,39 +17,12 @@ export type Copy = {
   reservedFor: string | null
   shelvingTask: string | null
 }
-const fields = `b.*,COUNT(IF(c.status<>'已注销',1,NULL)) total,
+export const fields = `b.*,COUNT(IF(c.status<>'已注销',1,NULL)) total,
  COALESCE(SUM(c.status='公开在架'),0) available,COALESCE(SUM(c.status='内部在库' AND c.reservedFor IS NULL AND c.shelvingTask IS NULL),0) storage,
  COALESCE(SUM(c.status='内部在库' AND c.shelvingTask IS NOT NULL),0) incoming,
  COALESCE(SUM(c.status='已借出'),0) borrowed,COALESCE(SUM(c.status='待上架'),0) pending,
  COALESCE(SUM(c.status='待领取' OR c.reservedFor IS NOT NULL AND c.status='内部在库'),0) held,
  COALESCE(SUM(c.status='暂不可用'),0) damaged`
-export async function searchBooks(c: Conn, q = '', shelf = '', page = 1, id = '') {
-  const query = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
-  const where =
-    ' WHERE 1=1' +
-    (q
-      ? ' AND (b.title LIKE ? OR b.author LIKE ? OR b.isbn LIKE ? OR b.category LIKE ? OR b.id=?)'
-      : '') +
-    (shelf ? ' AND b.shelf=?' : '') +
-    (id ? ' AND b.id=?' : '')
-  const args = [
-    ...(q ? [query, query, query, query, q] : []),
-    ...(shelf ? [shelf] : []),
-    ...(id ? [id] : []),
-  ]
-  const limit = shelf ? 80 : 18
-  const total = await one<{ n: number }>(c, 'SELECT COUNT(*) n FROM ls_book b' + where, args)
-  const items = await rows<Book>(
-    c,
-    'SELECT ' +
-      fields +
-      ' FROM (SELECT b.* FROM ls_book b' +
-      where +
-      ' ORDER BY b.id LIMIT ? OFFSET ?) b LEFT JOIN ls_copy c ON c.bookId=b.id GROUP BY b.id,b.title,b.author,b.category,b.isbn,b.publisher,b.summary,b.shelf,b.tier,b.span,b.allocated ORDER BY b.id',
-    [...args, limit, (page - 1) * limit],
-  )
-  return { items, total: total.n }
-}
 export async function getBook(c: Conn, id: string) {
   const b = await one<Book>(
     c,
@@ -161,6 +134,7 @@ export async function intake(
   ctx: Context,
   input: Pick<Book, 'title' | 'author' | 'isbn' | 'category' | 'publisher' | 'summary'> & {
     quantity: number
+    publishedYear?: number
     allocated: number
   },
 ) {
