@@ -197,7 +197,13 @@ function describe(p: Place) {
     !!busy || s.blocked || !!(power.value && !s.power && !room.value) || people.value > p.capacity!
   const area = nameOf(ancestors(p.id).find((x) => x.includes('-Z'))!)
   const description = area + ' · ' + (room.value ? p.capacity + ' 人' : styleLabel(p))
-  const facilities = room.value ? p.services?.join(' · ') : s.power ? '有电源' : '无电源'
+  const facilities = room.value
+    ? p.services?.join(' · ')
+    : s.power
+      ? '有电源'
+      : p.power
+        ? '暂停供电'
+        : '无电源'
   const notes = s.faults.map((f) => f.kind + '异常').join(' · ') || facilities
   return {
     p,
@@ -474,6 +480,9 @@ async function confirm() {
         }}{{ room ? selected.capacity + ' 人研讨室' : selectedItem.s.power ? '电源插座席' : '自习座位' }}
       </p>
       <small v-if="room">{{ selected.services?.join(' · ') }}</small>
+      <div v-else-if="selected.power && !selectedItem.s.power" class="note warn" role="status">
+        此座位设有插座，目前无法供电。如需用电，请选择其他座位。
+      </div>
       <div class="two">
         <label
           >预约日期<Select

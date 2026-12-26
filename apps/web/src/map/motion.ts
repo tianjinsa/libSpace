@@ -12,8 +12,11 @@ import {
   type LiftCode,
 } from '../store'
 import type { Scene } from './model'
+import { makeCrowd } from '../../../../packages/algorithms/crowd'
+import { movementSpace } from '../../../../packages/algorithms/routing'
 import {
   journey,
+  Passages,
   locateWalker,
   type Journey,
   type Walker,
@@ -41,6 +44,8 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     sleeping = false
   let trips = new Map<string, Journey | null>(),
     closureKey = ''
+  let passages = new Passages()
+  let crowd: ReturnType<typeof makeCrowd> | undefined
   let walkList: { trip: Journey; seat?: string; arriving: boolean }[] = []
   const offset = () => app.serverOffset
   function plan() {
@@ -48,19 +53,33 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
       state = app.state,
       traffic = state.traffic
     const blocked = routeBlocks(state, sc.floor)
-    const key = blocked.slice().sort().join('|')
+    const key = [sc.floor, ...blocked.slice().sort()].join('|')
     if (key !== closureKey) {
       trips.clear()
+      passages = new Passages()
+      crowd = undefined
       closureKey = key
     }
     const next = new Map<string, Journey | null>()
     walkList = []
     if (traffic?.running && traffic.enabled && !state.emergency && !sc.escape && sc.floor !== 'B01') {
+      passages.discardBefore(traffic.at - 1500)
       for (const v of traffic.visits) {
         if (v.kind === 'break' && !v.target.startsWith(sc.floor)) continue
         if (!v.ride && Number(sc.floor.slice(1)) > Number(v.target.slice(1, 3))) continue
-        const k = [v.kind, v.at, v.target, v.via].join(':')
-        const trip = trips.has(k) ? trips.get(k)! : journey(v, blocked)
+        const k = [
+          v.kind,
+          v.at,
+          v.target,
+          v.via,
+          v.end,
+          v.gate,
+          v.ride?.code,
+          v.ride?.slot,
+          v.ride?.start,
+          v.ride?.end,
+        ].join(':')
+        const trip = trips.has(k) ? trips.get(k)! : journey(v, blocked, passages)
         next.set(k, trip)
         if (trip)
           walkList.push({
@@ -71,6 +90,8 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
       }
     }
     trips = next
+    if (walkList.length) crowd ??= makeCrowd(movementSpace(sc.floor, blocked))
+    else crowd = undefined
     refresh()
   }
   function tick(t: number) {
@@ -119,7 +140,7 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
           state.slots.some((s) => s.target === seat && !s.checked && s.starts <= now && s.ends > now)
         ) {
           const p = locateWalker(trip, sc.floor, trip.end - 1)
-          if (p) readers.push({ ...p, moving: false })
+          if (p) readers.push({ ...p, moving: false, guide: undefined })
           running = true
         }
         continue
@@ -133,6 +154,7 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
       }
       if (p) readers.push(p)
     }
+    if (readers.length) crowd?.(readers, now)
     paint({ cars, readers, away })
     if (running) raf = requestAnimationFrame(tick)
   }

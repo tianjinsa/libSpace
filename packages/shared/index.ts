@@ -258,7 +258,11 @@ export function initialLifts(): LiftStates {
   const parked = (floor: string): Lift => ({ floor, people: 0, direction: '停靠', door: '开' })
   return { EL01: parked('F01'), EL02: parked('F03'), EL03: parked('F06') }
 }
+/** Sparse operator switches. A missing zone has both switches on. */
+export type ZoneSwitches = { light: boolean; power: boolean }
+export type Utilities = Record<string, ZoneSwitches>
 export type World = {
+  utilities?: Utilities
   revision: number
   emergency: Emergency | null
   policy: Policy
@@ -398,6 +402,7 @@ export const overviewTopics = ['map', 'lifts', 'study', 'books', 'staff', 'news'
 export type OverviewTopic = (typeof overviewTopics)[number]
 export type OverviewPatch = Pick<Overview, 'revision'> & Partial<Overview> & { removedSlots?: string[] }
 export type Overview = {
+  utilities?: Utilities
   traffic?: Traffic
   revision: number
   emergency: Emergency | null
@@ -407,7 +412,7 @@ export type Overview = {
   slotCursor?: number
   slots: Slot[]
   shelves: { shelf: string; allocated: number; available: number; tiers?: number[] }[]
-  jobs: { target: string; count: number }[]
+  jobs: { target: string; count: number; active?: number; waiting?: number }[]
   notices: Notice[]
 }
 export type Loan = {

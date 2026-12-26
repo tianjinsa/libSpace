@@ -2,12 +2,15 @@
 import { onMounted, onBeforeUnmount, ref, watch, shallowRef } from 'vue'
 import * as T from 'three'
 import { makeActors } from './actors'
+import { makeAtrium } from './atrium'
 import { useMotion, shirts } from './motion'
 import { useCamera, type Frame } from './camera'
+import InformationOverlay from './InformationOverlay.vue'
 import StatusOverlay from './StatusOverlay.vue'
 import { floorFootprint } from './status'
 import { floorShape, makeStatusGround } from './statusGround'
 const projection = shallowRef<Frame>()
+const insight = ref<InstanceType<typeof InformationOverlay>>()
 const overlayRef = ref<InstanceType<typeof StatusOverlay>>()
 const surfaces = makeStatusGround()
 import { makeGroundLabels } from './groundLabels'
@@ -26,11 +29,20 @@ import {
   eastJoint,
   wallThickness,
   court,
-  cos,
-  sin,
 } from '../store'
 import type { Place, Point } from '../store'
-import { tint, zoneFills, contents, meetingLayout, arrows, face } from './model'
+import {
+  accent,
+  thematic,
+  neutral,
+  lit,
+  isLit,
+  zoneFills,
+  contents,
+  meetingLayout,
+  arrows,
+  face,
+} from './model'
 import type { Scene, MapViewpoint } from './model'
 const props = defineProps<{ scene: Scene; initialView?: MapViewpoint }>()
 const emit = defineEmits<{ select: [p: Place]; scale: [zoom: number]; fail: [message: string] }>()
@@ -63,6 +75,8 @@ let pieces: Piece[] = [],
   drawId = 0,
   alive = true,
   ready = false
+const atrium = makeAtrium()
+const sun = new T.DirectionalLight('#fff6eb', 1.8)
 const live = makeActors(material, geometry, sphere)
 const groundLabels = makeGroundLabels()
 // Continuous annular sectors share the clipping polygon's angular subdivisions.
@@ -85,7 +99,7 @@ function concourse(p: Place, paint: string) {
     sectors.set(p.angle, mesh)
   }
   mesh.userData.place = p
-  mesh.material.color.set(paint)
+  mesh.material.color.set(muted && paint !== focusColor ? neutral(paint) : paint)
   group.add(mesh)
 }
 const labelSurfaceY = new Map<string, number>()
@@ -143,7 +157,7 @@ const refreshMotion = useMotion(
   () => props.scene,
   (frame) => {
     if (!ready || !alive) return
-    labels = live.update(frame, props.scene.floor, props.scene.selected)
+    labels = live.update(frame, props.scene)
     updateSeats(frame.away)
     render()
   },
@@ -186,6 +200,9 @@ function render() {
       }
     })
 }
+let muted = false,
+  focusColor: string | undefined,
+  light = true
 function add(
   x: number,
   y: number,
@@ -200,6 +217,8 @@ function add(
 ) {
   if (p?.rotation) {
     const c = center(p),
+      cos = Math.cos(p.rotation),
+      sin = Math.sin(p.rotation),
       dx = x - c.x,
       dz = z - c.y
     x = c.x + dx * cos - dz * sin
@@ -210,8 +229,8 @@ function add(
     .makeRotationY(angle)
     .scale(new T.Vector3(w, h, d))
     .setPosition(x, y, z)
-  const paint = new T.Color(color)
-  // The handrail highlights the selected court. Preserve the colours of the garden below.
+  const paint = new T.Color(color === focusColor ? color : lit(muted ? neutral(color) : color, light))
+  // Preserve the colours of the garden below the selected court.
   if (
     p?.id === props.scene.selected &&
     !props.scene.escape &&
@@ -252,8 +271,8 @@ function person(x: number, z: number, p: Place, angle = 0) {
 }
 function chair(p: Place, x: number, z: number, angle: number, color: string, occupied: boolean) {
   const factor = p.kind === 'seat' ? 0.81 : 1
-  const wood = '#78543a',
-    oak = '#c49765'
+  const wood = muted && p.kind === 'seat' && focusColor ? focusColor : '#78543a',
+    oak = muted && p.kind === 'seat' && focusColor ? focusColor : '#c49765'
   const block = (u: number, v: number, y: number, w: number, h: number, d: number, finish: string) => {
     add(
       x + (u * Math.cos(angle) + v * Math.sin(angle)) * factor,
@@ -281,11 +300,11 @@ function chair(p: Place, x: number, z: number, angle: number, color: string, occ
   block(0, -0.62, 2.18, 1.71, 0.62, 0.16, oak)
   block(0, -0.64, 2.52, 1.82, 0.13, 0.21, wood)
   block(0, -0.72, 2.2, 1.32, 0.28, 0.06, color)
-  if (occupied) person(x, z, p, angle)
+  if (occupied && !props.scene.escape) person(x, z, p, angle)
 }
 function sofa(p: Place, x: number, z: number, fill: string) {
   const sign = p.angle === 90 ? 1 : -1
-  roomBox(p, 0.5, 1, '#456e70')
+  roomBox(p, 0.5, 1, muted && focusColor ? focusColor : '#456e70')
   add(x + sign * 1.3, 1.65, z, 0.64, 2.38, p.h, '#477774', p)
   const end = z < center(byId.get(p.parent)!).y ? -1 : 1
   const cushionY = 1.22,
@@ -416,10 +435,12 @@ function furnishing(p: Place, color: (base: string) => string) {
     }
 }
 function make(p: Place) {
+  focusColor = accent(p, props.scene)
+  light = isLit(p, props.scene.darkZones)
   const sc = props.scene,
     { x, y: z } = center(p),
     s = contents(p, sc.state, sc.now),
-    color = (base: string) => tint(p, sc, base)
+    color = (base: string) => focusColor ?? base
   switch (p.kind) {
     case 'zone': {
       const thickness = 0.05
@@ -541,43 +562,22 @@ function make(p: Place) {
         r = p.w / 2,
         segments = atr ? 44 : 18
       const sweep = atr ? Math.PI * 2 : Math.PI * 1.55
-      for (let i = 0; i < segments; i++) {
+      for (let i = 0; i < segments && p.design !== 'void'; i++) {
         const angle = ((i + 0.5) * sweep) / segments + (atr ? 0 : Math.PI * 0.73),
           size = 2 * r * Math.tan(sweep / segments / 2)
         const xx = x + Math.cos(angle) * (r - 0.45),
           zz = z + Math.sin(angle) * (r - 0.45)
-        if (atr && p.design === 'void') {
-          add(xx, 1.53, zz, 0.16, 3.06, 0.16, '#63788c', p, -angle)
-          for (const y of [0.36, 2.65, 3.11]) add(xx, y, zz, 0.26, 0.18, size, '#708798', p, -angle)
-          const storeys = levelOf(p.floor) - 1
-          for (let level = 1; level <= storeys; level++) {
-            // Recessed galleries screen the sky outside the cutaway, retaining a real sightline to F01.
-            add(
-              x + Math.cos(angle) * 10.28,
-              storeyHeight / 2 - level * storeyHeight,
-              z + Math.sin(angle) * 10.28,
-              0.45,
-              storeyHeight + 0.12,
-              size * 1.09,
-              level % 2 ? '#b9cad3' : '#a9bdc8',
-              p,
-              -angle,
-            )
-            add(xx, -level * storeyHeight, zz, 0.7, 0.92, size, '#8a9ba7', p, -angle)
-            add(xx, -level * storeyHeight + 2.9, zz, 0.24, 0.17, size, '#a5c0c7', p, -angle)
-          }
-        } else
-          add(
-            xx,
-            atr ? 0.85 : 1.15,
-            zz,
-            0.5,
-            atr ? 1.7 : 2.3,
-            size,
-            atr ? '#718990' : '#527f83',
-            p,
-            -angle,
-          )
+        add(
+          xx,
+          atr ? 0.85 : 1.15,
+          zz,
+          0.5,
+          atr ? 1.7 : 2.3,
+          size,
+          atr ? '#718990' : '#527f83',
+          p,
+          -angle,
+        )
         if (!atr)
           add(
             x + Math.cos(angle) * (r - 1.27),
@@ -593,7 +593,7 @@ function make(p: Place) {
       }
       if (atr) {
         const base = p.design === 'void' ? -(levelOf(p.floor) - 1) * storeyHeight : 0
-        if (base < 0) add(x, base - 0.37, z, 20, 0.7, 20, '#cee0d3', p)
+        if (base < 0) group.add(atrium.show(p, base, muted, p.id === sc.selected))
         // Planting and the shallow pool live at F01 elevation even when viewed from F08.
         for (let i = 0; i < 40; i++) {
           const a = (i * Math.PI) / 20
@@ -670,7 +670,7 @@ function make(p: Place) {
         add(p.x + 0.9 + i * 0.61, 0.36, z, 0.25, 0.08, p.h - 0.28, '#fae4b6', p, 0.3)
       break
     case 'locker':
-      roomBox(p, 2, 4, '#b18d64')
+      roomBox(p, 2, 4, color('#b18d64'))
       for (let j = 0; j < Math.floor(p.w / 2); j++)
         for (let i = 0; i < 2; i++)
           add(p.x + 1 + j * 2, 1 + i * 2, p.y + p.h + 0.1, 1.8, 1.8, 0.19, '#e1d5b9', p)
@@ -682,8 +682,8 @@ function make(p: Place) {
         add(x, 2.82, p.y + j + 0.7, p.w * 0.75, 0.4, 0.84, '#7d9cb5', p)
       break
     case 'printer':
-      roomBox(p, 1.23, 2.4, '#8193ab')
-      roomBox(p, 2.48, 0.3, '#eaf2f6')
+      roomBox(p, 1.23, 2.4, color('#8193ab'))
+      roomBox(p, 2.48, 0.3, color('#eaf2f6'))
       add(x, 2.73, z, p.w * 0.7, 0.27, p.h * 0.48, '#405978', p)
       break
     case 'door':
@@ -778,8 +778,8 @@ function make(p: Place) {
     case 'seat': {
       const fill = color('#91b7be')
       if (p.design === 'sofa') {
-        sofa(p, x, z, sc.layer === '综合状态' && fill === '#22c55e' ? '#96c4b6' : fill)
-        if (s.used) person(x, z, p, Math.PI + (p.angle * Math.PI) / 180)
+        sofa(p, x, z, !sc.escape && fill === '#22c55e' ? '#96c4b6' : fill)
+        if (s.used && !sc.escape) person(x, z, p, Math.PI + (p.angle * Math.PI) / 180)
         break
       }
       chair(
@@ -787,7 +787,7 @@ function make(p: Place) {
         x,
         z,
         Math.PI + (p.angle * Math.PI) / 180,
-        sc.layer === '综合状态' && fill === '#22c55e' ? (p.power ? '#218d83' : '#65a48c') : fill,
+        !sc.escape && fill === '#22c55e' ? (p.power ? '#218d83' : '#65a48c') : fill,
         s.used,
       )
       break
@@ -858,7 +858,7 @@ function make(p: Place) {
               depth,
               1.03,
               step * 0.91,
-              bookColor,
+              muted && focusColor ? focusColor : bookColor,
               p,
             )
           }
@@ -885,40 +885,40 @@ function make(p: Place) {
     case 'stair': {
       const { width, depth } = face(p),
         block = localBox(p)
+      const rear = 0.36,
+        cheek = 0.42
       const run = depth - 5.5,
         stair = (width - 1.35) / 2,
         pitch = run / 10
       const timber = color('#348e82'),
-        edge = color('#c6e8df')
+        edge = '#c6e8df'
       // The near landing faces the actual navigation node. The return flight
       // climbs back towards the hall and shares a landing with the first.
-      block(0, 0, 0.08, width, 0.16, depth, color('#237065'))
-      block(
-        0,
-        -depth / 2 + 1.15,
-        storeyHeight / 4 - 0.03,
-        width - 0.65,
-        storeyHeight / 2 - 0.06,
-        2.3,
-        timber,
-      )
-      block(0, -depth / 2 + 1.15, storeyHeight / 2, width - 0.65, 0.12, 2.3, edge)
+      // Fit the platform *inside* the three walls. Its previous full-depth
+      // solid occupied the same back and side faces as the enclosure.
+      const span = width - 2 * cheek,
+        landing = 2.3 - rear
+      block(0, rear / 2, 0.08, span, 0.16, depth - rear, color('#237065'))
+      const back = -depth / 2 + rear + landing / 2
+      block(0, back, storeyHeight / 4 - 0.03, span, storeyHeight / 2 - 0.06, landing, timber)
+      block(0, back, storeyHeight / 2, span, 0.12, landing, edge)
       for (const side of [-1, 1]) {
         const u = (side * (stair + 0.25)) / 2
         for (let j = 0; j < 10; j++) {
           const v = depth / 2 - 3.2 - (j + 0.5) * pitch
           const h = (storeyHeight / 20) * (side < 0 ? j + 1 : 20 - j)
-          block(u, v, h / 2, stair, h, pitch + 0.01, timber)
+          block(u, v, h / 2, stair, h, pitch, timber)
           block(u, v - side * (pitch / 2 - 0.072), h + 0.035, stair, 0.085, 0.144, edge)
           const a = side * 0.24
           block(a, v, h + 1.75, 0.18, 0.23, pitch + 0.03, '#d7e3de')
           if (j % 2 === 0) block(a, v, h + 0.9, 0.12, 1.8, 0.13, '#384f60')
         }
-        block(side * (width / 2 - 0.21), 0, 2.45, 0.42, 4.9, depth, '#8fa3b5')
-        block(side * (width / 2 - 0.21), 0, 4.94, 0.45, 0.15, depth, '#dfe6ee')
+        block((side * (width - cheek)) / 2, rear / 2, 2.45, cheek, 4.9, depth - rear, '#8fa3b5')
+        block((side * (width - cheek)) / 2, rear / 2, 4.98, cheek, 0.16, depth - rear, '#dfe6ee')
       }
-      block(0, -depth / 2 + 0.18, 2.46, width, 4.92, 0.36, '#889faf')
-      block(stair / 2, depth / 2 - 1.6, storeyHeight - 0.16, stair + 0.54, 0.32, 3.2, edge)
+      block(0, -depth / 2 + rear / 2, 3.08, width, 6.16, rear, '#889faf')
+      block(0, -depth / 2 + rear / 2, 6.24, width, 0.16, rear, '#dfe6ee')
+      block((stair + 0.25) / 2, depth / 2 - 1.6, storeyHeight - 0.16, stair + 0.24, 0.32, 3.2, edge)
       block(0, depth / 2 - 0.26, 0.17, 5.4, 0.07, 0.42, edge)
       break
     }
@@ -928,18 +928,21 @@ function make(p: Place) {
       const colorRail = color('#455b72')
       const count = levelOf(p.floor)
       const pit = count * storeyHeight + 2.4
-      block(0, 0, -pit, width, 0.4, depth, '#35495a')
-      for (const side of [-1, 1]) {
-        block(side * (width / 2 - 0.14), 0, 0.09, 0.29, 0.27, depth, colorRail)
-        block(0, side * (depth / 2 - 0.15), -0.08, width, 0.18, 0.31, colorRail)
-        block(side * (width / 2 - 0.12), 0, -pit / 2, 0.2, pit, depth, '#8498a8')
-        block(0, side * (depth / 2 - 0.12), -pit / 2, width, pit, 0.2, '#8ea1af')
-        for (let i = 1; i <= count; i++) {
-          block(side * (width / 2 - 0.16), 0, -i * storeyHeight, 0.28, 0.45, depth, '#526a7b')
-          block(0, side * (depth / 2 - 0.16), -i * storeyHeight, width, 0.45, 0.28, '#526a7b')
+      // Butt-jointed walls sit inside the slab opening. Structural bands
+      // project on both faces instead of sharing a plane with the shaft.
+      const ring = (y: number, h: number, inset: number, t: number, front: string, side = front) => {
+        const w = width - 2 * inset,
+          d = depth - 2 * inset
+        for (const sign of [-1, 1]) {
+          block((sign * (w - t)) / 2, 0, y, t, h, d, side)
+          block(0, (sign * (d - t)) / 2, y, w - 2 * t, h, t, front)
         }
       }
-      block(0, depth / 2 - 0.17, -0.04, width - 0.55, 0.16, 1.16, '#e6b769')
+      block(0, 0, -pit - 0.2, width - 0.28, 0.4, depth - 0.28, '#35495a')
+      ring(-pit / 2, pit, 0.14, 0.19, '#8ea1af', '#8498a8')
+      ring(-0.1, 0.24, 0.025, 0.36, colorRail)
+      for (let i = 1; i <= count; i++) ring(-i * storeyHeight, 0.4, 0.05, 0.33, '#526a7b')
+      block(0, depth / 2 - 0.17, 0.024, width - 0.86, 0.032, 0.54, '#e6b769')
       break
     }
     case 'kiosk':
@@ -949,7 +952,7 @@ function make(p: Place) {
       break
     case 'counter':
       roomBox(p, 1.3, 2.6, color('#627bb7'))
-      roomBox(p, 2.7, 0.35, '#e7d1b0')
+      roomBox(p, 2.7, 0.35, muted ? color('#e7d1b0') : '#e7d1b0')
       for (const dx of [-6, 6]) add(x + dx, 3.7, z, 3.5, 2, 0.4, '#354965', p)
       break
     case 'restroom': {
@@ -996,6 +999,12 @@ function release() {
 function build() {
   if (!ready) return
   release()
+  muted = thematic(props.scene)
+  focusColor = undefined
+  light = true
+  sun.color.set(muted ? '#ffffff' : '#fff6eb')
+  slabMaterial.color.set(muted ? '#f1f2f4' : '#f2f1eb')
+  jointMaterial.color.set(muted ? '#aeb3b9' : '#a4b3c5')
   deck()
   function edge(a: Point, b: Point) {
     add(
@@ -1012,7 +1021,18 @@ function build() {
   }
   for (const [a, b] of facadeSegments(props.scene.floor)) edge(a, b)
   for (const p of props.scene.objects) make(p)
-  groundLabels.update(props.scene.floor, props.scene.objects, pieces, heads, sphere, labelSurfaceY)
+  groundLabels.update(
+    props.scene.floor,
+    props.scene.objects,
+    pieces,
+    heads,
+    sphere,
+    labelSurfaceY,
+    muted,
+    props.scene.darkZones,
+  )
+  light = true
+  focusColor = props.scene.escape ? '#058768' : '#4f46e5'
   for (const path of props.scene.routes) {
     for (const { x, y, angle } of arrows(path.points)) {
       for (const s of [-0.63, 0.63]) {
@@ -1024,14 +1044,14 @@ function build() {
           1.82,
           0.25,
           0.48,
-          '#4f46e5',
+          focusColor,
           undefined,
           -t,
         )
       }
     }
-    for (const pt of [path.points[0], path.points.at(-1)!]) {
-      add(pt.x, 0.42, pt.y, 1.86, 0.75, 1.86, '#4338ca', undefined, 0, true)
+    for (const pt of new Set([path.points[0], path.points.at(-1)!])) {
+      add(pt.x, 0.42, pt.y, 1.86, 0.75, 1.86, focusColor, undefined, 0, true)
       add(pt.x, 0.81, pt.y, 0.76, 0.28, 0.76, '#fff', undefined, 0, true)
     }
     for (let i = 1; i < path.points.length; i++) {
@@ -1044,7 +1064,7 @@ function build() {
         Math.hypot(b.x - a.x, b.y - a.y) + 0.25,
         0.24,
         0.7,
-        '#4f46e5',
+        focusColor,
         undefined,
         -Math.atan2(b.y - a.y, b.x - a.x),
       )
@@ -1095,7 +1115,7 @@ function resize() {
 }
 function pick(pt: Point) {
   if (!ready || !host.value) return
-  const id = overlayRef.value?.pick(pt)
+  const id = overlayRef.value?.pick(pt) ?? insight.value?.pick(pt)
   const target = id && byId.get(id)
   if (target) {
     emit('select', target)
@@ -1105,7 +1125,7 @@ function pick(pt: Point) {
     new T.Vector2((pt.x / host.value.clientWidth) * 2 - 1, 1 - (pt.y / host.value.clientHeight) * 2),
     camera,
   )
-  for (const hit of raycaster.intersectObjects([...group.children, ...live.meshes], false)) {
+  for (const hit of raycaster.intersectObjects([...group.children, ...live.meshes], true)) {
     const p: Place | undefined =
       hit.object.userData.place ??
       batches.get(hit.object)?.[hit.instanceId ?? -1]?.object ??
@@ -1130,7 +1150,6 @@ onMounted(() => {
     renderer.domElement.addEventListener('webglcontextlost', fail)
     host.value!.appendChild(renderer.domElement)
     camera = new T.OrthographicCamera(-70, 70, 50, -50, 0.1, 800)
-    const sun = new T.DirectionalLight('#fff6eb', 1.8)
     sun.position.set(-40, 92, 28)
     scene.add(
       group,
@@ -1172,6 +1191,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   release()
   live.dispose()
+  atrium.dispose()
   surfaces.dispose()
   for (const mesh of sectors.values()) {
     mesh.geometry.dispose()
@@ -1210,6 +1230,13 @@ defineExpose({
     tabindex="0"
     v-on="cam.events"
   >
+    <InformationOverlay
+      ref="insight"
+      v-if="projection && props.scene.layers.length"
+      :frame="projection"
+      :scene="props.scene"
+      three
+    />
     <StatusOverlay
       ref="overlayRef"
       v-if="props.scene.marks.length && projection"

@@ -306,13 +306,18 @@ export async function persist(ctx: Context) {
     }
   }
   w.revision++
-  await exec(c, 'UPDATE ls_world SET revision=?,policy=?,simulation=?,emergency=?,lift=? WHERE id=1', [
-    w.revision,
-    JSON.stringify(w.policy),
-    JSON.stringify(w.simulation),
-    w.emergency ? JSON.stringify(w.emergency) : null,
-    JSON.stringify(w.lifts),
-  ])
+  await exec(
+    c,
+    'UPDATE ls_world SET revision=?,policy=?,simulation=?,emergency=?,utilities=?,lift=? WHERE id=1',
+    [
+      w.revision,
+      JSON.stringify(w.policy),
+      JSON.stringify(w.simulation),
+      w.emergency ? JSON.stringify(w.emergency) : null,
+      JSON.stringify(w.utilities ?? {}),
+      JSON.stringify(w.lifts),
+    ],
+  )
 }
 export function scheduler(publish: Publish, onError: (err: unknown) => void) {
   let timer: ReturnType<typeof setTimeout>,

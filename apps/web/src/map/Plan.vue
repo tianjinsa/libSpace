@@ -2,15 +2,39 @@
 import { onMounted, onBeforeUnmount, ref, watch, shallowRef } from 'vue'
 import { Application, Container, Graphics, Text } from 'pixi.js'
 import type { Scene, MapViewpoint } from './model'
-import { hitTest, contents, tint, zoneFills, info, meetingLayout, arrows, face } from './model'
-import { mapDetailScale, mapLabelFont, mapLabelPixels, mapLabels, mapSeatScale } from './mapLabels'
+import {
+  hitTest,
+  contents,
+  accent,
+  thematic,
+  neutral,
+  lit,
+  isLit,
+  glazingBays,
+  info,
+  meetingLayout,
+  arrows,
+  face,
+} from './model'
+import {
+  nightInk,
+  followsLighting,
+  mapDetailScale,
+  mapLabelFont,
+  mapLabelPixels,
+  mapLabels,
+  mapSeatScale,
+} from './mapLabels'
 import { useMotion, shirts, type Motion } from './motion'
 import { useCamera, type Frame } from './camera'
+import { capacity } from './information'
+import InformationOverlay from './InformationOverlay.vue'
 import StatusOverlay from './StatusOverlay.vue'
 const projection = shallowRef<Frame>()
+const insight = ref<InstanceType<typeof InformationOverlay>>()
 const overlayRef = ref<InstanceType<typeof StatusOverlay>>()
 function markerAt(pt: Point) {
-  const id = overlayRef.value?.pick(pt)
+  const id = overlayRef.value?.pick(pt) ?? insight.value?.pick(pt)
   return id ? byId.get(id) : undefined
 }
 import {
@@ -62,6 +86,7 @@ function animate({ cars, readers, away }: Motion) {
     view.body.alpha = car.disabled ? 0.25 : 0.47 + 0.53 * at
     view.light.alpha = car.disabled ? 0 : 0.08 + 0.92 * at * car.open
   }
+  const muted = thematic(props.scene)
   const people = pedestrians.clear()
   for (const p of readers) {
     if (p.cabin) {
@@ -70,7 +95,7 @@ function animate({ cars, readers, away }: Motion) {
     }
     const x = p.x * U,
       y = p.y * U,
-      scale = Math.min(1.88, Math.max(1, 0.48 / drawingScale))
+      scale = Math.min(1.28, Math.max(1, 0.39 / drawingScale))
     const c = Math.cos(p.angle),
       s = Math.sin(p.angle)
     const shirt = shirts[p.seed % shirts.length]
@@ -78,7 +103,7 @@ function animate({ cars, readers, away }: Motion) {
     function dot(u: number, v: number, r: number, color: string) {
       const px = x + (u * c + v * s) * U * scale,
         py = y + (v * c - u * s) * U * scale
-      people.circle(px, py, r * U * scale).fill({ color, alpha: p.fade })
+      people.circle(px, py, r * U * scale).fill({ color: muted ? neutral(color) : color, alpha: p.fade })
     }
     dot(0.05, 0, 0.95, '#ffffff')
     for (const side of [-1, 1]) {
@@ -116,7 +141,12 @@ function inspect(pt?: Point) {
     left: Math.max(4, Math.min(x + 14, width - 220)),
     top: y > height - 78 ? y - 70 : y + 16,
     label: p.name,
-    status: p.id + ' · ' + s.status + (s.power ? ' · 有电源' : ''),
+    status:
+      s.shelf && props.scene.layers.some((l) => l === '图书库存' || l === '书架容量')
+        ? p.private
+          ? '在库 ' + s.shelf.available + ' 册'
+          : '在架 ' + s.shelf.available + ' 册 · 已分配 ' + s.shelf.allocated + ' / ' + capacity
+        : p.id + ' · ' + s.status + (s.power ? ' · 有电源' : ''),
   }
 }
 const request = () => {
@@ -193,6 +223,10 @@ function draw() {
     pedestrians,
     overlay,
   )
+  const muted = thematic(sc)
+  let highlight: string | undefined
+  let light = true
+  const inkFor = (ink: string) => (ink === highlight ? ink : lit(muted ? neutral(ink) : ink, light))
   function box(
     x: number,
     y: number,
@@ -204,8 +238,8 @@ function draw() {
     line = 1.35,
   ) {
     if (w <= 0 || h <= 0) return
-    g.roundRect(x * U, y * U, w * U, h * U, Math.min(r, w * 0.5, h * 0.5) * U).fill(fill)
-    if (stroke) g.stroke({ color: stroke, width: line })
+    g.roundRect(x * U, y * U, w * U, h * U, Math.min(r, w * 0.5, h * 0.5) * U).fill(inkFor(fill))
+    if (stroke) g.stroke({ color: inkFor(stroke), width: line })
   }
   function label(p: Place) {
     for (const spec of mapLabels(p, sc)) {
@@ -217,7 +251,7 @@ function draw() {
           fontFamily: mapLabelFont,
           fontSize: spec.size,
           fontWeight: spec.strong ? 'bold' : 'normal',
-          fill: spec.color,
+          fill: !light && followsLighting(p, spec) ? nightInk : muted ? neutral(spec.color) : spec.color,
         },
       })
       t.anchor.set(0.5)
@@ -230,11 +264,11 @@ function draw() {
   function line(x: number, y: number, xx: number, yy: number, color: string, size = 2) {
     g.moveTo(x * U, y * U)
       .lineTo(xx * U, yy * U)
-      .stroke({ color, width: size, cap: 'round' })
+      .stroke({ color: inkFor(color), width: size, cap: 'round' })
   }
   function disk(x: number, y: number, r: number, color: string, stroke = '', width = 1.6) {
-    g.circle(x * U, y * U, r * U).fill(color)
-    if (stroke) g.stroke({ color: stroke, width })
+    g.circle(x * U, y * U, r * U).fill(inkFor(color))
+    if (stroke) g.stroke({ color: inkFor(stroke), width })
   }
   function sofa(p: Place, fill: string) {
     const { localX: x, localY: y, w, h } = p
@@ -303,9 +337,9 @@ function draw() {
       disk(x + dx * size, y + dy * size, size * 0.57, c)
   }
   const outlineXY = floorOutline(sc.floor).flatMap((p) => [p.x * U, p.y * U])
-  g.poly(outlineXY.map((val, i) => val + (i % 2 ? 14 : 9))).fill('#c8d1df')
-  g.poly(outlineXY).fill('#faf9f5')
-  g.poly(eastJoint.flatMap((p) => [p.x * U, p.y * U])).fill('#65788e')
+  g.poly(outlineXY.map((val, i) => val + (i % 2 ? 14 : 9))).fill(inkFor('#c8d1df'))
+  g.poly(outlineXY).fill(inkFor('#faf9f5'))
+  g.poly(eastJoint.flatMap((p) => [p.x * U, p.y * U])).fill(inkFor('#65788e'))
   for (const [a, b] of facadeSegments(sc.floor)) line(a.x, a.y, b.x, b.y, '#596c82', wallThickness * U)
   function furniture(p: Place, color: (base: string) => string) {
     const { width: w, depth: h, lateral, offset, arm, cushions } = face(p)
@@ -400,12 +434,22 @@ function draw() {
             : 3
   for (const p of [...sc.objects].sort((a, b) => order(a) - order(b))) {
     g = p.rotation ? wing : base
+    if (p.rotation && p.rotation !== rad) {
+      g = new Graphics()
+      g.pivot.set((p.localX + p.w / 2) * U, (p.localY + p.h / 2) * U)
+      const c = center(p)
+      g.position.set(c.x * U, c.y * U)
+      g.rotation = p.rotation
+      stage.addChildAt(g, stage.getChildIndex(labels))
+    }
     const { localX: x, localY: y, w, h, id, kind: k } = p,
       cx = x + w / 2,
       cy = y + h / 2,
       n = Number(id.slice(-2)) - 1
     const active = id === sc.selected
-    const color = (base: string) => tint(p, sc, base)
+    highlight = accent(p, sc)
+    light = isLit(p, sc.darkZones)
+    const color = (base: string) => highlight ?? base
     switch (k) {
       case 'window':
         box(x, y, w, h, '#9dd5ec', 0.01, '#65859d', 1.8)
@@ -478,19 +522,28 @@ function draw() {
         const voidFloor = p.design === 'void'
         disk(cx, cy, 10.08, color('#526979'))
         if (voidFloor) {
-          disk(cx, cy, 9.73, '#8da3ae', '#eaf6f7', 2.5)
-          disk(cx, cy + 0.36, 9.12, '#a9bdc7')
-          disk(cx, cy + 0.75, 8.47, '#bed1d4')
-          disk(cx, cy + 1.18, 7.78, '#d7e5e6')
-          for (let j = 0; j < 24; j++) {
-            const a = (Math.PI * j) / 12
+          disk(cx, cy, 9.81, active ? '#abbffa' : '#9ad8e6', '#e4fbff', 1.3)
+          disk(cx, cy, 9.44, '#b6cad3', '#527e8b', 1.9)
+          disk(cx, cy + 0.5, 8.83, '#cadae0')
+          disk(cx, cy + 1.06, 8.09, '#dfeaec')
+          for (let j = 0; j < glazingBays; j++) {
+            const a = (j * 2 * Math.PI) / glazingBays
             line(
-              cx + 9.2 * Math.cos(a),
-              cy + 9.2 * Math.sin(a),
-              cx + 10.08 * Math.cos(a),
-              cy + 10.08 * Math.sin(a),
-              '#597985',
-              2.4,
+              cx + 9.42 * Math.cos(a),
+              cy + 9.42 * Math.sin(a),
+              cx + 10 * Math.cos(a),
+              cy + 10 * Math.sin(a),
+              '#4a7485',
+              1.65,
+            )
+            const t = a + 0.058
+            line(
+              cx + 9.59 * Math.cos(t),
+              cy + 9.59 * Math.sin(t),
+              cx + 9.74 * Math.cos(t + 0.05),
+              cy + 9.74 * Math.sin(t + 0.05),
+              '#ebfdff',
+              1.55,
             )
           }
           for (let j = 0; j < 12; j++) {
@@ -521,7 +574,7 @@ function draw() {
           (cy + (radius - 0.9) * Math.sin(start)) * U,
         )
           .arc(cx * U, cy * U, (radius - 0.9) * U, start, Math.PI * 2.25)
-          .stroke({ width: 15, color: '#94b6b3', cap: 'round' })
+          .stroke({ width: 15, color: inkFor('#94b6b3'), cap: 'round' })
         disk(cx, cy, radius * 0.36, '#fffdfa', '#9a8d75', 1.9)
         for (const angle of [3.1, 4.25, 5.4, 6.3])
           line(
@@ -556,7 +609,6 @@ function draw() {
         break
       }
       case 'zone': {
-        const themed = sc.layer === '功能区域'
         const normal =
           p.design === 'window'
             ? '#edeae1'
@@ -571,14 +623,7 @@ function draw() {
                     : p.design === 'stacks'
                       ? '#f0ece4'
                       : '#f2efe9'
-        box(
-          x,
-          y,
-          w,
-          h,
-          color(sc.escape ? '#f1f5f9' : themed ? zoneFills[n % zoneFills.length] : normal),
-          0.08,
-        )
+        box(x, y, w, h, color(sc.escape ? '#f1f5f9' : normal), 0.08)
         if (p.floor === 'F01') {
           for (const t of sc.objects)
             if (t.parent === p.id && t.design === 'waiting-tea') {
@@ -610,7 +655,7 @@ function draw() {
               b = (stop * Math.PI) / 180
             g.moveTo((cx + r * Math.cos(a)) * U, (cy + r * Math.sin(a)) * U)
               .arc(cx * U, cy * U, r * U, a, b)
-              .stroke({ color: paint, width: width * U })
+              .stroke({ color: inkFor(paint), width: width * U })
           }
           if (p.angle === 270) disk(cx, cy, court.radius + court.width / 2, paving)
           if (floorColor !== paving)
@@ -652,7 +697,7 @@ function draw() {
           line(cx, y, cx + h, y, ink, 3)
           g.moveTo((cx + h) * U, y * U)
             .arc(cx * U, y * U, h * U, 0, Math.PI / 2)
-            .stroke({ color: '#749b9f', width: 1.5 })
+            .stroke({ color: inkFor('#749b9f'), width: 1.5 })
           box(x - 0.44, y + h + 0.2, 0.63, 1.27, '#354a5f', 0.1)
           box(x - 0.39, y + h + 0.3, 0.37, 0.39, ink, 0.04)
           break
@@ -663,7 +708,7 @@ function draw() {
           line(x, cy, x, cy + dir * w, '#7795ac', 2)
           g.moveTo((x + w) * U, cy * U)
             .arc(x * U, cy * U, w * U, 0, (dir * Math.PI) / 2, dir < 0)
-            .stroke({ color: '#b6c9d9', width: 1.25 })
+            .stroke({ color: inkFor('#b6c9d9'), width: 1.25 })
         }
         break
       case 'desk': {
@@ -714,7 +759,7 @@ function draw() {
           }
         }
         const mp = center(p)
-        const panel = new Graphics().roundRect(-20, -6.4, 40, 12.8, 2).fill('#fffdf8')
+        const panel = new Graphics().roundRect(-20, -6.4, 40, 12.8, 2).fill(inkFor('#fffdf8'))
         panel.position.set(mp.x * U, mp.y * U)
         panel.rotation = p.rotation + (vertical ? -Math.PI / 2 : 0)
         detailLayer!.addChild(panel)
@@ -723,18 +768,18 @@ function draw() {
       case 'seat': {
         const status = contents(p, sc.state, sc.now)
         let paint = color('#90a5b8')
-        if (paint === '#22c55e' && sc.layer === '综合状态') paint = p.power ? '#208c83' : '#649b89'
+        if (paint === '#22c55e' && !sc.escape) paint = p.power ? '#208c83' : '#649b89'
         if (p.design === 'sofa') sofa(p, paint === '#649b89' ? '#80b4a5' : paint)
         else chair(p, paint)
-        if (status.used && !active && sc.layer === '综合状态') {
+        if (status.used && !active && !sc.escape) {
           const m = new Graphics(),
             mid = center(p),
             shirt = shirts[readerSeed(p.id) % shirts.length]
           m.position.set(mid.x * U, mid.y * U)
           m.rotation = p.rotation - (p.angle * Math.PI) / 180
-          m.roundRect(-6.5, -4, 13, 8, 3.7).fill(shirt)
-          for (const side of [-1, 1]) m.circle(5.4 * side, -4, 1.7).fill('#eeb897')
-          m.circle(0, -1, 4.6).fill('#f1b995').circle(0, 0.35, 4.4).fill('#273047')
+          m.roundRect(-6.5, -4, 13, 8, 3.7).fill(inkFor(shirt))
+          for (const side of [-1, 1]) m.circle(5.4 * side, -4, 1.7).fill(inkFor('#eeb897'))
+          m.circle(0, -1, 4.6).fill(inkFor('#f1b995')).circle(0, 0.35, 4.4).fill(inkFor('#273047'))
           seatedLayer!.addChild(m)
           seated.set(id, m)
         }
@@ -760,7 +805,7 @@ function draw() {
           step = (h - 2 * cap) / 6
         const inventory = contents(p, sc.state, sc.now).shelf
         const fullness =
-          k === 'storage' ? 1 : Math.min(1, (inventory?.available ?? 0) / (p.private ? 1440 : 72))
+          k === 'storage' ? 1 : Math.min(1, (inventory?.available ?? 0) / (p.private ? 1440 : capacity))
         const colors = ['#4f938a', '#e3c786', '#b97652', '#849cb8', '#766984', '#ce935b']
         box(x + 0.12, y + 0.16, w, h, '#c3bcad', 0.14)
         box(x, y, w, h, fill, 0.11)
@@ -769,6 +814,7 @@ function draw() {
           const yy = y + cap + j * step
           for (const sign of [-1, 1]) {
             const xx = sign === 1 ? cx + 0.13 : cx - 0.13 - sw
+            if (muted && highlight) continue
             box(xx, yy, sw, step - 0.15, '#f5ead6', 0.035)
             for (let q = 0; q < 3; q++) {
               if (!fullness || (q > 0 && j + q * 6 >= Math.ceil(18 * fullness))) continue
@@ -785,7 +831,14 @@ function draw() {
       case 'room':
       case 'office': {
         const s = contents(p, sc.state, sc.now)
-        box(x + 0.55, y + 0.55, w - 1.1, h - 1.1, active ? '#c7d2fe' : '#f6f8fb', 0.08)
+        box(
+          x + 0.55,
+          y + 0.55,
+          w - 1.1,
+          h - 1.1,
+          active ? '#b8c3ff' : muted ? color('#f6f8fb') : '#f6f8fb',
+          0.08,
+        )
         const layout = meetingLayout(p)
         const screen = cy + layout.screen
         if (k === 'room') {
@@ -836,18 +889,23 @@ function draw() {
         carsLayer.addChild(car)
         const outer = new Graphics()
           .rect(-w * 5, -h * 5, w * 10, h * 10)
-          .fill(color('#405570'))
+          .fill(inkFor(color('#405570')))
           .roundRect(-w * 5 + 6, -h * 5 + 6, w * 10 - 12, 28, 3)
-          .fill('#142f49')
+          .fill(inkFor('#142f49'))
         const body = new Graphics()
           .roundRect(-w * 5 + 9, -h * 5 + 39, w * 10 - 18, h * 10 - 73, 3)
-          .fill('#b7c9d9')
+          .fill(inkFor('#b7c9d9'))
           .roundRect(-w * 5 + 13, -h * 5 + 43, w * 10 - 26, h * 10 - 81, 2)
-          .fill('#e6f2f4')
+          .fill(inkFor('#e6f2f4'))
         const label = new Text({
           text: sc.state.lifts[code].floor,
           resolution: 2,
-          style: { fontFamily: 'Microsoft YaHei', fontSize: 18.5, fill: '#d9fff8', fontWeight: 'bold' },
+          style: {
+            fontFamily: 'Microsoft YaHei',
+            fontSize: 18.5,
+            fill: inkFor('#d9fff8'),
+            fontWeight: 'bold',
+          },
         })
         label.anchor.set(0.5)
         label.position.set(0, -h * 5 + 19)
@@ -859,7 +917,9 @@ function draw() {
         })
         name.anchor.set(0.5)
         name.position.set((spec.x - cx) * U, (spec.y - cy) * U)
-        const light = new Graphics().roundRect(-w * 2.6, h * 5 - 4.5, w * 5.2, 5, 1.2).fill('#65ffce')
+        const light = new Graphics()
+          .roundRect(-w * 2.6, h * 5 - 4.5, w * 5.2, 5, 1.2)
+          .fill(inkFor('#65ffce'))
         light.rotation = (-p.angle * Math.PI) / 180
         if (p.angle === 90) light.position.x = (w - h) * 5
         car.addChild(outer, body, label, name, light)
@@ -926,6 +986,8 @@ function draw() {
     if (p.kind !== 'lift') label(p)
   }
   g = overlay
+  light = true
+  highlight = sc.escape ? '#058768' : '#4f46e5'
   for (const path of sc.routes) {
     const points = path.points,
       paint = sc.escape ? '#058768' : '#4f46e5'
@@ -946,7 +1008,7 @@ function draw() {
       end = points.at(-1)!
     disk(start.x, start.y, 1, paint, '#fff', 2.3)
     disk(start.x, start.y, 0.32, '#fff')
-    disk(end.x, end.y, 0.84, paint, '#fff', 2.3)
+    if (points.length > 1) disk(end.x, end.y, 0.84, paint, '#fff', 2.3)
   }
   detailLayer.visible = drawingScale > mapDetailScale
   seatLayer.visible = drawingScale > mapSeatScale
@@ -1012,6 +1074,12 @@ defineExpose({ focus, change, viewpoint, overview: cam.overview, lookDown: cam.l
     @pointerleave="tip = undefined"
     v-on="cam.events"
   >
+    <InformationOverlay
+      ref="insight"
+      v-if="projection && scene.layers.length"
+      :frame="projection"
+      :scene="scene"
+    />
     <StatusOverlay
       ref="overlayRef"
       v-if="scene.marks.length && projection"

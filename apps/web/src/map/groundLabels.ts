@@ -1,6 +1,14 @@
 import * as T from 'three'
 import type { Place } from '../store'
-import { mapLabelFont, mapLabelPixels, mapLabels, type MapLabel } from './mapLabels'
+import { isLit } from './model'
+import {
+  followsLighting,
+  nightInk,
+  mapLabelFont,
+  mapLabelPixels,
+  mapLabels,
+  type MapLabel,
+} from './mapLabels'
 
 type Piece = { matrix: T.Matrix4; sitter?: string }
 type Point2 = [x: number, z: number]
@@ -130,7 +138,8 @@ function makeSupportGrid(boxes: Piece[], round: Piece[], roundGeometry: T.Buffer
 
 type LOD = 'main' | 'detail' | 'seat'
 type Packed = { page: Page; x: number; y: number; w: number; h: number }
-type Vertices = { xyz: number[]; uv: number[]; rgb: number[]; idx: number[] }
+type Caption = { p: Place; offset: number; ink: T.Color }
+type Vertices = { captions: Caption[]; xyz: number[]; uv: number[]; rgb: number[]; idx: number[] }
 type Page = {
   canvas: HTMLCanvasElement
   context: CanvasRenderingContext2D
@@ -147,6 +156,7 @@ type FloorLayer = {
   geometries: T.BufferGeometry[]
   materials: T.MeshBasicMaterial[]
   textures: T.Texture[]
+  luminance: (dark: ReadonlySet<string>) => void
 }
 
 function labelFootprint(labels: Drawable[]): Rect {
@@ -182,6 +192,7 @@ function makeFloorLayer(
   round: Piece[],
   sphere: T.BufferGeometry,
   surfaces: ReadonlyMap<string, number>,
+  muted: T.IUniform<boolean>,
 ): FloorLayer | undefined {
   const pages: Page[] = []
   const measure = document.createElement('canvas').getContext('2d')
@@ -276,9 +287,10 @@ function makeFloorLayer(
       const { page } = packed
       const layer = label.layer === 'car' ? 'main' : label.layer
       let vtx = page.buffers.get(layer)
-      if (!vtx) page.buffers.set(layer, (vtx = { xyz: [], uv: [], rgb: [], idx: [] }))
+      if (!vtx) page.buffers.set(layer, (vtx = { captions: [], xyz: [], uv: [], rgb: [], idx: [] }))
       const ink = new T.Color(label.color)
       const offset = vtx.xyz.length / 3
+      if (followsLighting(p, label)) vtx.captions.push({ p, offset, ink })
       for (const [u, v] of [
         [0, 0],
         [0, 1],
@@ -297,7 +309,27 @@ function makeFloorLayer(
     detail = new T.Group(),
     seat = new T.Group()
   group.add(detail, seat)
+  // Reuse the glyph atlas when a circuit is switched. Only change the
+  // colour of the affected caption quads, including on cached floors.
+  const colors: { attribute: T.Float32BufferAttribute; captions: Caption[] }[] = []
+  const bright = new T.Color(nightInk)
+  let previous: ReadonlySet<string> = new Set()
   const layer = {
+    luminance(dark: ReadonlySet<string>) {
+      if (dark.size === previous.size && [...dark].every((id) => previous.has(id))) return
+      for (const { attribute, captions } of colors) {
+        let changed = false
+        for (const { p, offset, ink } of captions) {
+          const on = isLit(p, dark)
+          if (on === isLit(p, previous)) continue
+          const c = on ? ink : bright
+          for (let j = 0; j < 4; j++) attribute.setXYZ(offset + j, c.r, c.g, c.b)
+          changed = true
+        }
+        if (changed) attribute.needsUpdate = true
+      }
+      previous = dark
+    },
     group,
     detail,
     seat,
@@ -317,20 +349,27 @@ function makeFloorLayer(
       toneMapped: false,
     })
     material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <alphamap_fragment>',
-        `vec2 glyph = texture2D(alphaMap, vAlphaMapUv).rg;
-        diffuseColor.rgb = mix(vec3(1.0), diffuseColor.rgb, clamp(glyph.r / max(glyph.g, 0.0001), 0.0, 1.0));
+      shader.uniforms.muted = muted
+      shader.fragmentShader =
+        'uniform bool muted;\n' +
+        shader.fragmentShader.replace(
+          '#include <alphamap_fragment>',
+          `vec2 glyph = texture2D(alphaMap, vAlphaMapUv).rg;
+        vec3 outline = diffuseColor.g > 0.75 ? vec3(0.025,0.04,0.08) : vec3(1.0);
+        diffuseColor.rgb = mix(outline, diffuseColor.rgb, clamp(glyph.r / max(glyph.g, 0.0001), 0.0, 1.0));
+        if(muted) diffuseColor.rgb=vec3(dot(diffuseColor.rgb,vec3(.2126,.7152,.0722)));
         diffuseColor.a *= glyph.g;`,
-      )
+        )
     }
     layer.textures.push(texture)
     layer.materials.push(material)
-    for (const [lod, { xyz, uv, rgb, idx }] of buffers) {
+    for (const [lod, { xyz, uv, rgb, idx, captions }] of buffers) {
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
       geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-      geo.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+      const attribute = new T.Float32BufferAttribute(rgb, 3)
+      geo.setAttribute('color', attribute)
+      if (captions.length) colors.push({ attribute, captions })
       geo.setIndex(idx)
       layer.geometries.push(geo)
       ;(lod === 'seat' ? seat : lod === 'detail' ? detail : group).add(new T.Mesh(geo, material))
@@ -350,6 +389,7 @@ function release(layer: FloorLayer) {
 export function makeGroundLabels() {
   const group = new T.Group()
   const floors = new Map<string, FloorLayer>()
+  const muted = { value: false }
   let current: FloorLayer | undefined
   let currentKey = ''
   let detail = false,
@@ -369,14 +409,18 @@ export function makeGroundLabels() {
       round: Piece[],
       sphere: T.BufferGeometry,
       surfaces: ReadonlyMap<string, number>,
+      grey: boolean,
+      dark: ReadonlySet<string>,
     ) {
-      if (key === currentKey) return
+      muted.value = grey
+      if (key === currentKey) return current?.luminance(dark)
       currentKey = key
       group.clear()
       current = floors.get(key)
       if (current) floors.delete(key)
-      else current = makeFloorLayer(objects, boxes, round, sphere, surfaces)
+      else current = makeFloorLayer(objects, boxes, round, sphere, surfaces, muted)
       if (!current) return
+      current.luminance(dark)
       floors.set(key, current)
       group.add(current.group)
       if (floors.size > 2) {

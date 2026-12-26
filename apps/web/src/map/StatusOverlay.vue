@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import { Pause, Wrench, ShieldAlert, CircleAlert, TriangleAlert } from 'lucide-vue-next'
+import { jobColors } from './model'
 import type { Frame } from './camera'
 import { states, hatchDegrees, type StatusMark } from './status'
 const props = defineProps<{ marks: StatusMark[]; frame: Frame; three?: boolean }>()
@@ -138,7 +139,7 @@ defineExpose({ pick })
       :aria-label="m.title"
       :style="{
         transform: 'translate3d(' + x + 'px,' + top + 'px,0) translate(-50%,-50%)',
-        '--ink': m.taskCount ? '#a2570b' : states[m.statuses[0]].ink,
+        '--ink': m.taskState ? jobColors[m.taskState] : states[m.statuses[0]].ink,
         '--stem': y - top + 'px',
       }"
     >

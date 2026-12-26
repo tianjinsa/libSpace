@@ -1,6 +1,6 @@
 import { liftCodes, type LiftCode } from '../shared'
 import { publicFloor, basement } from './building'
-import { eastCore, eastOrigin, eastReturn, inset, wingAngle } from './structure'
+import { eastCore, eastOrigin, eastReturn, wingAngle } from './structure'
 export { eastOrigin, wallThickness } from './structure'
 import { partitions } from './partitions'
 import { mixedFloor } from './study'
@@ -97,7 +97,7 @@ export type AddPlace = (
   parent?: string,
   extra?: Partial<Place>,
 ) => Place
-export type Lane = { a: Point; b: Point; main: boolean; private: boolean }
+export type Lane = { a: Point; b: Point; main: boolean; private: boolean; oneWay?: boolean }
 export type XY = [number, number]
 export const lanes = new Map<string, Lane[]>()
 export const metres = 0.3
@@ -110,7 +110,7 @@ export function ringPoint(degrees: number): Point {
   return { x: court.x + court.radius * Math.cos(a), y: court.y + court.radius * Math.sin(a) }
 }
 export type Builders = {
-  path: (add: AddPlace, points: XY[], type?: 'main' | 'branch' | 'freight') => void
+  path: (add: AddPlace, points: XY[], type?: 'main' | 'branch' | 'freight', oneWay?: boolean) => void
   west: AddPlace
   east: AddPlace
   global: AddPlace
@@ -130,13 +130,36 @@ const eastCorner = {
   x: eastOrigin.x - (eastCore.shaftY - eastOrigin.y) * Math.tan(rad) + eastCore.back / cos,
   y: eastCore.shaftY,
 }
-// Solid triangular return where the angled shaft and the straight service wall meet.
+// Service wall from the washroom jamb to the actual east lift corner.
+// s runs up the diagonal, d is depth into the plumbing chase.
+const start = { x: 155, y: 55 },
+  end = toEast(0, eastReturn)
+const angle = Math.atan2(end.x - start.x, start.y - end.y)
+function wallPoint(s: number, d = 0) {
+  return {
+    x: start.x + s * Math.sin(angle) - d * Math.cos(angle),
+    y: start.y - s * Math.cos(angle) - d * Math.sin(angle),
+  }
+}
+export const waterWall = {
+  angle,
+  point: wallPoint,
+  length: Math.hypot(end.x - start.x, end.y - start.y),
+  lo: 6.8,
+  hi: 12.3,
+  depth: 3.1,
+}
 export const eastJoint = [
   eastCorner,
   toEast(eastCore.back, eastReturn),
-  { x: eastCore.shaftX, y: eastCore.shaftY },
-  { x: eastCore.shaftX, y: eastCore.shaftY + inset },
-  { x: eastCorner.x, y: eastCore.shaftY + inset },
+  wallPoint(waterWall.length, 0.65),
+  wallPoint(waterWall.hi, 0.65),
+  wallPoint(waterWall.hi, waterWall.depth),
+  wallPoint(waterWall.lo, waterWall.depth),
+  wallPoint(waterWall.lo, 0.65),
+  wallPoint(0.82, 0.65),
+  start,
+  { x: start.x, y: eastCore.shaftY },
 ]
 export const outline: Point[] = [
   { x: 2, y: 56 },
@@ -185,12 +208,16 @@ export function contains(p: Place, x: number, y: number, margin = 0) {
     )
   }
   if (p.kind === 'atrium' || p.kind === 'booth') return dx * dx + dy * dy <= (p.w / 2 + margin) ** 2
+  const cos = Math.cos(p.rotation),
+    sin = Math.sin(p.rotation)
   const u = p.rotation ? dx * cos + dy * sin : dx,
     v = p.rotation ? dy * cos - dx * sin : dy
   return Math.abs(u) <= p.w / 2 + margin && Math.abs(v) <= p.h / 2 + margin
 }
 export function corners(p: Place, pad = 0) {
-  const c = center(p)
+  const c = center(p),
+    cos = Math.cos(p.rotation),
+    sin = Math.sin(p.rotation)
   return [
     [-1, -1],
     [1, -1],
@@ -242,7 +269,7 @@ for (const { id: f, zones } of floors) {
     global = builder('global')
   const roads: Lane[] = []
   lanes.set(f, roads)
-  const path: Builders['path'] = (add, points, type = 'branch') => {
+  const path: Builders['path'] = (add, points, type = 'branch', oneWay = false) => {
     const line = points.map(([x, y]) =>
       add === east
         ? toEast(x, y)
@@ -251,7 +278,13 @@ for (const { id: f, zones } of floors) {
           : { x, y },
     )
     for (let i = 1; i < line.length; i++)
-      roads.push({ a: line[i - 1], b: line[i], main: type === 'main', private: type === 'freight' })
+      roads.push({
+        a: line[i - 1],
+        b: line[i],
+        main: type === 'main',
+        private: type === 'freight',
+        oneWay,
+      })
   }
   const b: Builders = { west, east, global, next, path }
   if (f === 'B01') basement(f, zones, b)
@@ -317,6 +350,17 @@ export function ancestors(id: string): string[] {
   }
   return [...out, 'ALL']
 }
+// Only actual seats with a socket count towards the zone supply summary.
+const zoneSeats = new Map<string, Place[]>()
+for (const seat of resources) {
+  if (seat.kind !== 'seat' || !seat.power) continue
+  for (const id of ancestors(seat.id)) {
+    if (byId.get(id)?.kind !== 'zone') continue
+    if (!zoneSeats.has(id)) zoneSeats.set(id, [])
+    zoneSeats.get(id)!.push(seat)
+  }
+}
+export const poweredSeats = (zone: string): readonly Place[] => zoneSeats.get(zone) ?? []
 export const belongs = (id: string, scope: string) => ancestors(id).includes(scope)
 export const visible = (id: string, internal: boolean) =>
   internal || (!id.startsWith('B01') && !byId.get(id)?.private)

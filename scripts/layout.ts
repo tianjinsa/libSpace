@@ -1,14 +1,4 @@
-import {
-  places,
-  floors,
-  cos,
-  sin,
-  center,
-  corners,
-  contains,
-  inBuilding,
-  resources,
-} from '../packages/spatial'
+import { places, floors, center, corners, contains, inBuilding, resources } from '../packages/spatial'
 import type { Place } from '../packages/spatial'
 import { route } from '../packages/algorithms'
 import { writeFileSync, mkdirSync } from 'node:fs'
@@ -19,16 +9,19 @@ function overlap(a: Place, b: Place) {
   const p = center(a),
     q = center(b)
   if (Math.abs(p.x - q.x) + Math.abs(p.y - q.y) > a.w + a.h + b.w + b.h) return false
-  const extent = (p: Place, x: number, y: number) =>
-    p.rotation
-      ? (p.w * Math.abs(x * cos + y * sin) + p.h * Math.abs(y * cos - x * sin)) / 2
-      : (p.w * Math.abs(x) + p.h * Math.abs(y)) / 2
+  function extent(p: Place, x: number, y: number) {
+    const cos = Math.cos(p.rotation),
+      sin = Math.sin(p.rotation)
+    return (p.w * Math.abs(x * cos + y * sin) + p.h * Math.abs(y * cos - x * sin)) / 2
+  }
   const round = (o: Place) => o.kind === 'atrium' || o.kind === 'booth'
   if (round(a) && round(b)) return Math.hypot(p.x - q.x, p.y - q.y) + 0.065 < (a.w + b.w) / 2
   if (round(a) || round(b)) {
     const [circle, rect] = round(a) ? [a, b] : [b, a]
     const dx = p.x - q.x,
       dy = p.y - q.y
+    const cos = Math.cos(rect.rotation),
+      sin = Math.sin(rect.rotation)
     const u = rect.rotation ? dx * cos + dy * sin : dx,
       v = rect.rotation ? dy * cos - dx * sin : dy
     return (
@@ -36,23 +29,10 @@ function overlap(a: Place, b: Place) {
       circle.w / 2
     )
   }
-  const axes =
-    a.rotation === b.rotation
-      ? a.rotation
-        ? [
-            [cos, sin],
-            [-sin, cos],
-          ]
-        : [
-            [1, 0],
-            [0, 1],
-          ]
-      : [
-          [cos, sin],
-          [-sin, cos],
-          [1, 0],
-          [0, 1],
-        ]
+  const axes = [...new Set([a.rotation, b.rotation])].flatMap((angle) => [
+    [Math.cos(angle), Math.sin(angle)],
+    [-Math.sin(angle), Math.cos(angle)],
+  ])
   return axes.every(
     ([x, y]) => Math.abs((p.x - q.x) * x + (p.y - q.y) * y) + 0.065 < extent(a, x, y) + extent(b, x, y),
   )

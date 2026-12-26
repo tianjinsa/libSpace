@@ -8,7 +8,6 @@ import {
   Minus,
   Plus,
   Box,
-  Layers,
   Route,
   MapPin,
   ChevronRight,
@@ -54,7 +53,10 @@ import {
 } from '../store'
 import type { Place, Book, Point } from '../store'
 import type { Scene, MapViewpoint } from './model'
-import { info, contents, legend, layers } from './model'
+import { info, contents, legend, layers, darkZones, type Layer } from './model'
+import { shelfTotals } from './information'
+import LayerPanel from './LayerPanel.vue'
+import ZoneControls from '../components/ZoneControls.vue'
 import {
   states,
   taskMarks,
@@ -150,8 +152,13 @@ const floor = computed(
     allowed.value.find((f) => f.id === (a.role === 'admin' ? 'F06' : 'F01'))!,
 )
 const objects = computed(() => floorPlaces(floor.value.id))
-const layer = ref(layers[0]),
-  layerList = computed(() => layers.filter((l) => a.internal || l !== '后勤任务'))
+const chosenLayers = ref<Layer[]>([])
+const activeLayers = computed(() =>
+  escape.value
+    ? []
+    : layers.filter((l) => chosenLayers.value.includes(l) && (a.internal || l !== '后勤任务')),
+)
+const unlit = computed(() => darkZones(objects.value, a.state))
 const search = ref(''),
   dropdown = ref(false),
   found = ref<Book[]>([]),
@@ -353,9 +360,14 @@ const minuteNow = computed(() => {
 // Pinia replaces overview snapshots even when only a lift moved. A change to a
 // restriction should invalidate its overlay, not the furniture or label atlas.
 const restrictions = computed<{ key: string; index: ReturnType<typeof statusIndex> }>((prev) => {
-  const { closed, faults, emergency } = a.state
+  const { closed, emergency } = a.state
+  const faults = activeLayers.value.length
+    ? a.state.faults
+    : a.state.faults.filter(
+        (f) => f.kind !== '供电' || byId.get(f.target)?.kind === 'zone' || !byId.has(f.target),
+      )
   const key = JSON.stringify([closed, faults, emergency?.blocked])
-  return prev?.key === key ? prev : { key, index: statusIndex(a.state) }
+  return prev?.key === key ? prev : { key, index: statusIndex({ closed, faults, emergency }) }
 })
 const floorStates = computed(() =>
   Object.fromEntries(allowed.value.map((f) => [f.id, floorStatus(f.id, restrictions.value.index)])),
@@ -373,7 +385,7 @@ const taskPins = computed<{ key: string; pins: ReturnType<typeof taskMarks> }>((
   return previous?.key === key ? previous : { key, pins: taskMarks(floor.value.id, jobs) }
 })
 const marks = computed(() => {
-  if (!a.internal || layer.value !== '后勤任务' || escape.value) return conditions.value
+  if (!a.internal || !activeLayers.value.includes('后勤任务') || escape.value) return conditions.value
   return [...conditions.value, ...taskPins.value.pins]
 })
 const scene = computed<Scene>((previous) => {
@@ -382,7 +394,8 @@ const scene = computed<Scene>((previous) => {
   const signature = JSON.stringify([
     id,
     a.internal,
-    layer.value,
+    [...unlit.value],
+    activeLayers.value.length > 0,
     selected.value?.id,
     r.query.route,
     origin.value,
@@ -391,12 +404,21 @@ const scene = computed<Scene>((previous) => {
     snapshot.slots.filter((v) => v.target.startsWith(id) && v.starts <= a.now && v.ends > a.now),
     snapshot.shelves.filter((v) => v.shelf.startsWith(id)),
   ])
-  if (previous?.signature === signature && previous.marks === marks.value) return previous
+  if (
+    previous?.signature === signature &&
+    previous.marks === marks.value &&
+    previous.layers === activeLayers.value &&
+    previous.state.utilities === snapshot.utilities &&
+    previous.state.faults === snapshot.faults &&
+    previous.state.closed === snapshot.closed
+  )
+    return previous
   return {
     marks: marks.value,
     objects: objects.value,
     floor: id,
-    layer: layer.value,
+    layers: activeLayers.value,
+    darkZones: unlit.value,
     internal: a.internal,
     selected: selected.value?.id ?? '',
     routes: routes.value,
@@ -407,13 +429,23 @@ const scene = computed<Scene>((previous) => {
   }
 })
 const legendItems = computed(() => {
-  const entries = legend(layer.value, escape.value)
+  const entries: [string, string, boolean?][] = escape.value
+    ? [
+        ['#059669', '疏散方向'],
+        ['#fca5a5', '禁用电梯'],
+      ]
+    : activeLayers.value.flatMap((l) =>
+        legend(l, objects.value).map(([color, label]): [string, string, boolean] => [
+          color,
+          label,
+          l === '图书库存' || l === '书架容量',
+        ]),
+      )
   const present = new Set(marks.value.flatMap((m) => m.statuses))
-  if (!entries.length && !present.size) entries.push(['#178274', '正常开放'])
   for (const s of present) entries.push([states[s].fill, states[s].text])
   if (selected.value) entries.unshift(['#4f46e5', '已选'])
   const areas = new Set(marks.value.filter((m) => m.shape).map((m) => states[m.statuses[0]].text))
-  return entries.map(([color, label]) => ({ color, label, hatched: areas.has(label) }))
+  return entries.map(([color, label, ring]) => ({ color, label, ring, hatched: areas.has(label) }))
 })
 const zone = computed(
   () =>
@@ -422,6 +454,11 @@ const zone = computed(
       .map((id) => byId.get(id))
       .find((p) => p?.kind === 'zone'),
 )
+const zoneBooks = computed(() => {
+  const p = selected.value
+  if (p?.kind !== 'zone' || !activeLayers.value.some((l) => l === '图书库存' || l === '书架容量')) return
+  return shelfTotals(scene.value).get(p.id)
+})
 function select(p: Place, locate = false) {
   if (!visible(p.id, a.internal)) return
   hideDetails.value = false
@@ -568,16 +605,7 @@ async function closePlace() {
             <p v-if="!results.length && !found.length" class="muted">未找到匹配项</p>
           </div>
         </div>
-        <Select
-          v-if="!escape"
-          v-model="layer"
-          class="layer-pick"
-          :options="layerList"
-          aria-label="状态图层"
-          ><template #value="{ value }"
-            ><span class="row gap6"><Layers />{{ value }}</span></template
-          ></Select
-        >
+        <LayerPanel v-if="!escape" v-model="chosenLayers" :internal="a.internal" />
         <Button
           v-if="!escape"
           :loading="loading"
@@ -588,7 +616,7 @@ async function closePlace() {
         >
         <Tag v-else severity="danger" value="模拟疏散" />
       </div>
-      <div class="map-field">
+      <div class="map-field" :class="{ thematic: activeLayers.length > 0 }">
         <div class="floor-title">
           <span>{{ floor.id }}</span>
           <div>
@@ -648,9 +676,18 @@ async function closePlace() {
           <button title="重置视角" @click="canvas?.focus()"><Maximize /></button>
           <button v-if="selected" title="聚焦目标" @click="focus"><LocateFixed /></button>
         </div>
-        <div class="legend">
-          <span v-for="{ color, label, hatched } in legendItems" :key="label"
-            ><i class="dot" :class="{ hatched }" :style="{ '--ink': color, backgroundColor: color }"></i
+        <div
+          v-if="legendItems.length"
+          class="legend"
+          :class="{ many: legendItems.length > 7 }"
+          aria-label="地图图例"
+        >
+          <span v-for="{ color, label, hatched, ring } in legendItems" :key="label"
+            ><i
+              class="dot"
+              :class="{ hatched, ring }"
+              :style="{ '--ink': color, backgroundColor: color }"
+            ></i
             >{{ label }}</span
           >
         </div>
@@ -708,12 +745,50 @@ async function closePlace() {
         </div>
         <div class="stack gap6">
           <h2>{{ selected.name }}</h2>
-          <small>{{ selected.id }} · {{ wingName }} · {{ zone?.name ?? floor.name }}</small>
+          <small
+            >{{ selected.id }} · {{ wingName }} ·
+            {{ zone && zone !== selected ? zone.name : floor.name }}</small
+          >
           <span class="row gap6"
             ><i class="dot" :style="{ background: item.color }"></i>{{ item.status
-            }}<small v-if="selected.power"> / {{ item.power ? '配有插座' : '供电异常' }}</small
+            }}<small v-if="selected.power && selected.kind !== 'zone'">
+              /
+              {{
+                item.power
+                  ? '配有插座'
+                  : zone && a.state.utilities?.[zone.id]?.power === false
+                    ? '区域已断电'
+                    : '供电异常'
+              }}</small
             ><small v-else-if="selected.kind === 'seat'"> / 无电源</small></span
           >
+        </div>
+        <section v-if="zoneBooks" class="zone-books stack gap6">
+          <div class="between">
+            <strong>分区馆藏</strong><small>{{ zoneBooks.count }} 座书架</small>
+          </div>
+          <div class="between">
+            <span
+              >{{ zoneBooks.slots ? '在架' : '在库' }} <b>{{ zoneBooks.available }}</b> 册</span
+            >
+            <span v-if="zoneBooks.slots"
+              >已分配 <b>{{ zoneBooks.allocated }}</b> / {{ zoneBooks.slots }} 格</span
+            >
+          </div>
+        </section>
+        <section v-if="zone && a.role === 'admin'" class="zone-utilities" aria-label="分区开关">
+          <div class="between">
+            <strong>{{ zone === selected ? '分区开关' : zone.name + ' · 全区' }}</strong>
+            <RouterLink :to="a.link('lighting', { floor: floor.id })"
+              >灯光与供电 <ChevronRight
+            /></RouterLink>
+          </div>
+          <ZoneControls :key="zone.id" :zone="zone" />
+        </section>
+        <div v-else-if="zone && unlit.has(zone.id)" class="note">
+          {{
+            a.state.utilities?.[zone.id]?.power === false ? '区域已断电，照明已关闭' : '区域照明已关闭'
+          }}
         </div>
         <div v-if="selected.kind === 'room'" class="note">
           {{ selected.capacity }} 人 · 约 {{ (selected.w * selected.h * metres ** 2).toFixed(1) }} ㎡ ·
@@ -748,7 +823,7 @@ async function closePlace() {
           >
         </div>
         <div v-if="selected.kind === 'atrium' && selected.design === 'void'" class="note">
-          中庭贯通至一层，沿环廊可前往西馆、东馆和南窗过道。
+          透过落地玻璃墙可俯瞰一层庭园。沿环廊可前往西馆、东馆和南窗过道。
           <Button v-if="active3d" size="small" text @click="canvas?.lookDown()">俯瞰一层庭园</Button>
         </div>
         <div v-if="lift && liftPosition" class="note">
@@ -858,14 +933,16 @@ async function closePlace() {
         <div v-if="r.query.route" class="note" :class="{ warn: !routes.length }">
           {{
             routes.length
-              ? floor.id +
-                ' · 从' +
-                routes[0].origin.name +
-                '沿指示线前往 ' +
-                selected.id +
-                ' · 约 ' +
-                Math.max(1, Math.round(routes[0].distance * metres)) +
-                ' 米'
+              ? routes[0].distance < 0.001
+                ? floor.id + ' · ' + routes[0].origin.name + ' 已在目标范围内'
+                : floor.id +
+                  ' · 从' +
+                  routes[0].origin.name +
+                  '沿指示线前往 ' +
+                  selected.id +
+                  ' · 约 ' +
+                  Math.max(1, Math.round(routes[0].distance * metres)) +
+                  ' 米'
               : origin
                 ? '该起点不可达，请切换起点'
                 : '目标或通道不可用，暂无可达路线'

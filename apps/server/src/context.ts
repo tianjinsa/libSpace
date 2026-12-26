@@ -28,7 +28,7 @@ export async function availability(c: Conn, w: World) {
     c,
     "SELECT target,kind,blocking FROM ls_issue WHERE status<>'已解决'",
   )
-  return { closed, faults, emergency: w.emergency }
+  return { closed, faults, emergency: w.emergency, utilities: w.utilities }
 }
 export async function requireOpen(ctx: Context, id: string) {
   const status = effects(id, await availability(ctx.c, ctx.w))

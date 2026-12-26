@@ -258,22 +258,21 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
         ? [133, 0, 0, 136, 0, 138]
         : [0, 0, 13, 14, 0, 0],
   )
+  // Meet the actual through aisle. A parallel stub here would force a trip
+  // to the north window and back when approaching the first stacks.
+  const firstAisle = 32
+  for (const y of [9.8, 40.5])
+    path(west, [
+      [firstAisle, y],
+      [105.2, y],
+    ])
   path(west, [
-    [31.95, 9.8],
-    [105.2, 9.8],
-  ]) // entry is below the western lift, never through the shaft
-  path(west, [
-    [31.95, 9.8],
-    [31.95, 23],
     [westLiftX, westCore.cross],
-  ])
-  path(west, [
-    [31.95, 40.5],
-    [105.2, 40.5],
+    [firstAisle, westCore.cross],
   ])
   for (let i = 0; i < 3; i++) {
     const stacks = thematic && i !== Number(f.slice(-1)) % 3
-    const x = 32 + 20 * i
+    const x = firstAisle + 20 * i
     if (stacks) {
       for (const dx of [0, 6.65, 13.35, 20])
         path(west, [

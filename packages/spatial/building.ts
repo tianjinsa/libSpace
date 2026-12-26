@@ -13,7 +13,7 @@ import {
   westCore,
   westLiftX,
 } from './structure'
-import { ringPoint, toEast, type Builders, type AddPlace, type Place, type XY } from './index'
+import { waterWall, ringPoint, toEast, type Builders, type AddPlace, type Place, type XY } from './index'
 
 export function enclosed(
   b: Builders,
@@ -129,16 +129,28 @@ function cores(f: string, b: Builders) {
     angle: 180,
   })
   global('WC02', 'restroom', '东馆卫生间', 125 + inset, 38 + inset, 30 - inset, 17 - inset)
+  const { point, angle: rotation, lo, hi, depth, length } = waterWall
+  for (const [id, a, b] of [
+    ['WS02', 0.82, lo],
+    ['WS04', hi, length - 0.25],
+  ] as const) {
+    const c = point((a + b) / 2, inset)
+    global(id, 'partition', '给水管井', c.x - inset, c.y - (b - a) / 2, wallThickness, b - a, f, {
+      rotation,
+      design: 'solid',
+    })
+  }
+  const c = point((lo + hi) / 2, depth / 2)
   global(
-    'WS02',
-    'partition',
-    '给水管井',
-    155,
-    38 + inset,
-    eastCore.shaftX - inset - 155,
-    51.6 - 38 - wallThickness,
+    'WT02',
+    'water',
+    f === 'B01' ? '库区饮水点' : '东馆嵌墙饮水机',
+    c.x - depth / 2,
+    c.y - (hi - lo) / 2,
+    depth,
+    hi - lo,
     f,
-    { design: 'riser' },
+    { rotation, design: 'recess', angle: 90 },
   )
   west(
     'WT01',
@@ -173,11 +185,28 @@ function cores(f: string, b: Builders) {
     for (const y of [0.95, 55.4, 67.4, 132.45]) east(next('CL'), 'column', '结构柱', x, y, 1.25, 1.25)
 }
 function landings({ west, east, global, path }: Builders) {
+  // The drinking station is a destination off the through aisle. Walkers
+  // from the stairs to the atrium must not turn on the dispenser apron.
+  path(
+    east,
+    [
+      [9, 47.5],
+      [6.5, 62],
+    ],
+    'main',
+  )
+  const water = waterWall.point((waterWall.lo + waterWall.hi) / 2, -1.3)
+  const branch = toEast(7.75, 54.75)
+  path(global, [
+    [branch.x, branch.y],
+    [water.x, water.y],
+  ])
+
   path(
     west,
     [
-      [7.7, 21.3],
-      [7.7, 23],
+      [westCore.stairWall / 2, westCore.stairFront - inset + 1.3],
+      [westCore.stairWall / 2, westCore.cross],
       [westLiftX, westCore.cross],
       [westLiftX, inset + liftDepth + 1.3],
     ],
@@ -224,8 +253,8 @@ function landings({ west, east, global, path }: Builders) {
     [
       [southLiftX, southCore.front + inset - 1.3],
       [southLiftX, 159],
-      [182.5, 159],
-      [182.5, 161.7],
+      [(southCore.stairWall + southCore.outerWall) / 2, 159],
+      [(southCore.stairWall + southCore.outerWall) / 2, southCore.front + inset - 1.3],
     ],
     'main',
   )
@@ -361,7 +390,7 @@ export function publicFloor(f: string, b: Builders) {
     global,
     [
       [7, 159],
-      [182.5, 159],
+      [(southCore.stairWall + southCore.outerWall) / 2, 159],
     ],
     'main',
   )
@@ -404,17 +433,6 @@ export function publicFloor(f: string, b: Builders) {
   // Link the east and west service cores to the concourse, without inserting pods in the path.
   global('C17', 'aisle', '东馆前厅', 127.8, 58.2, 35.7, 7.6, f, { design: 'foyer' })
   east('C18', 'aisle', '东侧门厅', 14.1, 19.7, 4.8, 38.35, f, { design: 'link' })
-  global(
-    'WT02',
-    'water',
-    '东馆嵌墙饮水机',
-    155,
-    51.6 + inset,
-    eastCore.shaftX - inset - 155,
-    55 - 51.6 - inset,
-    f,
-    { design: 'recess', angle: 0 },
-  )
   global('K01', 'kiosk', '查询与签到', 114, 76.5, 7, 5)
   global('P01', 'printer', '打印与复印', 135, 76.5, 7, 5)
   path(global, [
@@ -424,10 +442,6 @@ export function publicFloor(f: string, b: Builders) {
   path(global, [
     [140.3, 56.3],
     [140.3, 62],
-  ])
-  path(global, [
-    [158.4, 56.22],
-    [158.4, 63],
   ])
   for (const x of [114.9, 136]) global(next('BTH'), 'booth', '环形阅读卡座', x, 65.8, 7.2, 7.2)
   path(global, [
@@ -714,17 +728,6 @@ export function basement(f: string, names: string[], b: Builders) {
     [194, 129],
     [222, 129],
   ])
-  global(
-    'WT02',
-    'water',
-    '库区饮水点',
-    155,
-    51.6 + inset,
-    eastCore.shaftX - inset - 155,
-    55 - 51.6 - inset,
-    f,
-    { design: 'recess' },
-  )
   path(global, [
     [158.4, 56.22],
     [158.4, 64],

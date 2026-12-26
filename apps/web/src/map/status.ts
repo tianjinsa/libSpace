@@ -115,6 +115,7 @@ export type StatusMark = {
   anchor?: Point
   height: number
   taskCount?: number
+  taskState?: 'todo' | 'active' | 'waiting'
   clearance?: number
   target?: string
 }
@@ -138,7 +139,7 @@ const heights: Partial<Record<Place['kind'], number>> = {
 // Work orders have their own optional numeric badge; they never paint a
 // second copy of a closed zone or change its incident classification.
 export function taskMarks(floor: string, jobs: Overview['jobs']): StatusMark[] {
-  return jobs.flatMap(({ target, count }) => {
+  return jobs.flatMap(({ target, count, active = 0, waiting = 0 }) => {
     const p = byId.get(target)
     if (p?.floor !== floor || !count) return []
     return [
@@ -146,8 +147,9 @@ export function taskMarks(floor: string, jobs: Overview['jobs']): StatusMark[] {
         id: 'task-' + target,
         target,
         taskCount: count,
+        taskState: waiting ? ('waiting' as const) : active ? ('active' as const) : ('todo' as const),
         statuses: [],
-        title: p.name + ' · ' + count + ' 项未完成任务',
+        title: p.name + ' · ' + count + ' 项未完成任务，执行中 ' + active + '，等待 ' + waiting,
         height: heights[p.kind] ?? 0.2,
         anchor: p.design === 'arc' ? ringPoint(p.angle) : corners(p)[1],
       },

@@ -62,9 +62,6 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
   v(east, 14.17, 0.08, 19.36 + inset, [[9.68, 6]])
   h(east, 19.36, 0.2, f === 'F01' || f === 'F08' || f === 'B01' ? 14.17 : 15.45)
   h(east, eastReturn, eastCore.back + 0.1, 0)
-  // The washroom side wall also bounds the riser and water station.
-  h(global, 51.6, 155, eastCore.shaftX)
-  v(global, eastCore.shaftX, eastCore.shaftY, 55)
   const { stairWall, front, outerWall, back } = southCore
   v(global, stairWall - wallThickness - liftWidth, front - inset, back - 0.15)
   v(global, stairWall, front - inset, back - 0.15)

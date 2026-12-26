@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { byId, center, storeyHeight, levelOf, type Place } from '../store'
-import { face } from './model'
+import { face, thematic, neutral, accent, type Scene } from './model'
 import { shirts, type Motion, type Walker, type Cabin } from './motion'
 
 /** Keep the moving parts separate from the book and furniture batches. The
@@ -21,6 +21,8 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
     m.count = 0
   }
 
+  let muted = false,
+    highlight: string | undefined
   function piece(
     x: number,
     y: number,
@@ -41,7 +43,7 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       .scale(size.set(w, h, d))
       .setPosition(x, y, z)
     m.setMatrixAt(m.count, matrix)
-    m.setColorAt(m.count, color.set(paint))
+    m.setColorAt(m.count, color.set(muted && paint !== highlight ? neutral(paint) : paint))
     selection.get(m)![m.count++] = owner
   }
   function human(
@@ -150,7 +152,7 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
     const w = width - 1.35,
       d = depth - 1.4,
       y = storeyHeight * car.relative - 0.37
-    const accent = selected ? '#6453ec' : '#0f8c81'
+    const accent = highlight ?? (selected ? '#6453ec' : '#0f8c81')
     const block = (u: number, v: number, h: number, ww: number, hh: number, dd: number, paint: string) =>
       piece(q.x + c * u + s * v, y + h, q.y + c * v - s * u, ww, hh, dd, paint, yaw, false, 0, p)
     const door = car.open
@@ -186,10 +188,10 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       const top = Math.max(8.6, y + 7.82),
         bottom = -levelOf(p.floor) * storeyHeight - 2.4
       const mid = (top + bottom) / 2 - y
-      block(sign * (width / 2 - 0.24), -0.65, mid, 0.29, top - bottom, 0.47, '#697d94')
-      block(sign * (width / 2 - 0.37), -0.65, mid, 0.24, top - bottom, 0.24, '#b5c7ce')
+      block(sign * (width / 2 - 0.45), -0.65, mid, 0.12, top - bottom, 0.47, '#697d94')
+      block(sign * (width / 2 - 0.565), -0.65, mid, 0.11, top - bottom, 0.24, '#b5c7ce')
       for (let h = storeyHeight; h <= top; h += storeyHeight) {
-        block(sign * (width / 2 - 0.24), -0.65, h - y, 0.44, 0.32, 2.2, '#537087')
+        block(sign * (width / 2 - 0.465), -0.65, h - y, 0.335, 0.32, 2.2, '#537087')
       }
       block(u, 0, 2.07, 0.3, 3.76, d, '#83a1ad')
       for (const h of [3.98, 7.24]) block(u, 0, h, 0.36, 0.26, d, accent)
@@ -226,12 +228,16 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
     )
     return { p, car, anchor: new T.Vector3(q.x, Math.max(7.8, y + 8.15), q.y) }
   }
-  function update(frame: Motion, floor: string, selected: string) {
+  function update(frame: Motion, scene: Scene) {
+    const { floor, selected } = scene
+    muted = thematic(scene)
     for (const m of meshes) m.count = 0
     const labels = frame.cars.map((car) => {
       const p = byId.get(floor + '-' + car.code)!
+      highlight = accent(p, scene)
       return elevator(p, car, p.id === selected)
     })
+    highlight = undefined
     for (const reader of frame.readers) walker(reader, frame, floor)
     for (const m of meshes) {
       for (const a of [m.instanceMatrix, m.instanceColor]) {

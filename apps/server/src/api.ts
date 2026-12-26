@@ -18,7 +18,7 @@ import {
   terminal,
 } from '../../../packages/shared'
 import type { Role, User, Task } from '../../../packages/shared'
-import { liftCode, liftStops } from '../../../packages/spatial'
+import { byId, liftCode, liftStops } from '../../../packages/spatial'
 import { db, ensure, exec, insert, notice, one, rows, transaction, world, publicUser } from './db'
 import { digest, token, verify } from './security'
 import { change, validTarget, requireOpen } from './context'
@@ -589,6 +589,24 @@ export function register(app: FastifyInstance, publish: Publish) {
     },
   )
   mutation('correct', admin, obj({ id, reason: str(150) }), (ctx, b) => correct(ctx, b.id, b.reason))
+  mutation(
+    'utilities',
+    admin,
+    obj({ target, light: opt(T.Boolean()), power: opt(T.Boolean()) }),
+    async (ctx, b) => {
+      const id = b.target
+      ensure(byId.get(id)?.kind === 'zone', '请选择馆内功能分区', 400)
+      ensure(b.light !== undefined || b.power !== undefined, '请指定照明或供电开关状态', 400)
+      // Every zone has lighting. A supply switch never creates new socket seats.
+      const settings = (ctx.w.utilities ??= {})
+      const current = settings[id]
+      const light = b.light ?? current?.light ?? true,
+        power = b.power ?? current?.power ?? true
+      if (light && power) delete settings[id]
+      else settings[id] = { light, power }
+      change(ctx, 'map')
+    },
+  )
   mutation('opening', admin, obj({ target, closed: T.Boolean() }), async (ctx, b) => {
     validTarget(b.target)
     const code = liftCode(b.target)

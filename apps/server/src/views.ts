@@ -115,6 +115,9 @@ export async function overview(
       ? { text: w.emergency.text, blocked: publicTargets(w.emergency.blocked) }
       : null
     out.closed = publicTargets(closed)
+    out.utilities = Object.fromEntries(
+      Object.entries(w.utilities ?? {}).filter(([id]) => visible(id, internal)),
+    )
     out.faults = faults.flatMap((f) => publicTargets([f.target]).map((target) => ({ ...f, target })))
   }
   if (topics.includes('traffic'))
@@ -151,7 +154,9 @@ export async function overview(
     out.jobs = internal
       ? await rows(
           c,
-          'SELECT target,COUNT(*) count FROM ls_task WHERE ' + unfinished + ' GROUP BY target',
+          "SELECT target,COUNT(*) count,CAST(SUM(status='执行中') AS UNSIGNED) active,CAST(SUM(status IN ('已暂停','等待转派','等待协助')) AS UNSIGNED) waiting FROM ls_task WHERE " +
+            unfinished +
+            ' GROUP BY target',
         )
       : []
   if (topics.includes('news'))

@@ -60,11 +60,14 @@ export async function insert(c: Conn, table: string, record: object) {
 export async function world(c: Conn, lock = false) {
   const r = await one<World>(
     c,
-    'SELECT revision,policy,simulation,emergency,lift AS lifts FROM ls_world WHERE id=1' +
+    'SELECT revision,policy,simulation,emergency,utilities,lift AS lifts FROM ls_world WHERE id=1' +
       (lock ? ' FOR UPDATE' : ''),
   )
   ensure(r, '请先初始化演示数据', 503)
   ensure(r.lifts?.EL03, '请先执行数据库迁移', 503)
+  // Older dev snapshots stored 0–100. Keep the switch's intent even during a power cut.
+  for (const setting of Object.values(r.utilities ?? {}))
+    if (typeof setting.light === 'number') setting.light = setting.light > 0
   return r
 }
 export async function transaction<T>(fn: (c: PoolConnection) => Promise<T>) {

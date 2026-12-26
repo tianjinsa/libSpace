@@ -12,6 +12,7 @@ import {
   Users,
   UserCheck,
   AlarmSmoke,
+  Lightbulb,
 } from 'lucide-vue-next'
 import type { Role } from '../../../packages/shared'
 import { roles } from '../../../packages/shared'
@@ -25,13 +26,25 @@ export const pages = {
   supplies: { label: '备品仓库', icon: Warehouse, load: () => import('./work/Supplies.vue') },
   team: { label: '人员调度', icon: Users, load: () => import('./work/Team.vue') },
   stats: { label: '运营统计', icon: ChartNoAxesCombined, load: () => import('./admin/Stats.vue') },
+  lighting: { label: '灯光与供电', icon: Lightbulb, load: () => import('./admin/Lighting.vue') },
   manage: { label: '运营管理', icon: SlidersHorizontal, load: () => import('./admin/Manage.vue') },
   students: { label: '预约管理', icon: UserCheck, load: () => import('./admin/Students.vue') },
   escape: { label: '疏散导览', icon: AlarmSmoke, load: () => import('./map/MapView.vue') },
 }
 export type Page = keyof typeof pages
 export const navigation: Record<Role, Page[]> = {
-  admin: ['map', 'books', 'study', 'tasks', 'supplies', 'team', 'students', 'stats', 'manage'],
+  admin: [
+    'map',
+    'books',
+    'study',
+    'tasks',
+    'supplies',
+    'team',
+    'students',
+    'lighting',
+    'stats',
+    'manage',
+  ],
   staff: ['tasks', 'map', 'supplies'],
   student: ['books', 'study', 'map', 'records'],
   kiosk: ['map', 'books', 'study', 'qr'],

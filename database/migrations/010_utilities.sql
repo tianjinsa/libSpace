@@ -1,0 +1,1 @@
+ALTER TABLE ls_world ADD COLUMN utilities JSON NULL;

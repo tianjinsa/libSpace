@@ -153,9 +153,6 @@
   max-width: 510px;
   margin-right: auto;
 }
-.layer-pick {
-  min-width: 137px;
-}
 .suggest {
   position: absolute;
   top: calc(100% + 6px);
@@ -204,6 +201,30 @@
   background-color: #eef2f8;
   background-image: radial-gradient(#cfd9e8 1px, transparent 1.2px);
   background-size: 18px 18px;
+}
+.map-field.thematic {
+  background-color: #d6d9dd;
+  transition: background-color 0.18s;
+  background-image: radial-gradient(#bbc0c6 1px, transparent 1.2px);
+}
+.viewport {
+  isolation: isolate;
+}
+.viewport .insight-canvas,
+.viewport .map-incidents {
+  z-index: 1;
+}
+.viewport .map-tip,
+.viewport .plan-scale {
+  z-index: 2;
+}
+.thematic .lift-callout:not(.chosen) {
+  background: #48515dde;
+}
+.legend.many {
+  gap: 7px 14px;
+  max-width: min(660px, calc(100% - 135px));
+  font-size: 12px;
 }
 .viewport {
   position: absolute;
@@ -300,6 +321,13 @@
 }
 .restriction-details div {
   font-size: 13px;
+}
+.legend i.ring {
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  background: conic-gradient(var(--ink) 73%, #dae1e8 73%);
+  mask: radial-gradient(circle, transparent 3px, #000 3.5px);
 }
 .legend i.hatched {
   background: repeating-linear-gradient(-45deg, #fffc 0 2px, transparent 2px 4px);
@@ -409,6 +437,38 @@
 }
 .inspector > * {
   flex-shrink: 0;
+}
+.zone-books {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.zone-books b {
+  color: #087867;
+}
+.zone-books span + span b {
+  color: #2766b9;
+}
+.zone-books,
+.zone-utilities {
+  padding: 10px 12px;
+  background: #f7f9fc;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.zone-utilities .between {
+  padding-bottom: 6px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid #e4eaf3;
+  font-size: 13px;
+}
+.zone-utilities a {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.zone-utilities a svg {
+  width: 14px;
 }
 .map-numbers {
   padding: 15px;
@@ -589,18 +649,15 @@
   .map-toolbar .p-button {
     padding: 8px;
   }
-  .layer-pick {
-    min-width: 100px;
-  }
-  .layer-pick .p-select-label {
-    padding: 9px 4px 9px 9px;
-  }
-  .layer-pick .lucide,
   .map-toolbar .p-button .lucide {
     display: none;
   }
-  .layer-pick .p-select-dropdown {
-    width: 24px;
+  .legend.many {
+    max-width: 96%;
+    max-height: 74px;
+    overflow: auto;
+    gap: 5px 9px;
+    font-size: 11px;
   }
   .return-link + .lookup .suggest {
     left: -88px;

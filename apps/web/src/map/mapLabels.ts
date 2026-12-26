@@ -1,6 +1,6 @@
 import type { Place } from '../store'
-import { center, cos, sin } from '../store'
-import { face, zoneInks, type Scene } from './model'
+import { center, contains } from '../store'
+import { face, type Scene } from './model'
 
 export const mapLabelPixels = 10
 export const mapLabelFont = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
@@ -20,8 +20,14 @@ type LocalLabel = {
 }
 export type MapLabel = LocalLabel & { worldX: number; worldY: number; bearing: number }
 
+// Some room names are drawn in the adjacent, still-lit hallway.
+export const nightInk = '#eaf5ff'
+export const followsLighting = (p: Place, label: MapLabel) =>
+  !/^#(?:fff|ffffff)$/i.test(label.color) &&
+  (p.kind !== 'zone' || contains(p, label.worldX, label.worldY))
+
 // Keep the floor plan's existing label copy, offsets, rotation and detail levels in one place.
-export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): MapLabel[] {
+export function mapLabels(p: Place, scene?: Pick<Scene, 'selected'>): MapLabel[] {
   const { localX: x, localY: y, w, h, id, name } = p
   const cx = x + w / 2,
     cy = y + h / 2
@@ -55,7 +61,15 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
     }
     case 'water': {
       const { width } = face(p)
-      text('饮水', cx, cy - 0.3, Math.min(17, width * 3.8), '#155475', true)
+      text(
+        '饮水',
+        cx,
+        cy - 0.3,
+        Math.min(17, width * 3.8),
+        '#155475',
+        true,
+        p.design === 'recess' ? -90 : 0,
+      )
       break
     }
     case 'atrium':
@@ -90,14 +104,7 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
         const captionY =
           mixed && p.rotation ? (n === 1 ? 24.8 : 87.25) : mixed ? y + (n === 0 ? -1.6 : 1.25) : y + 2.04
         if (!(mixed && w < 23))
-          text(
-            caption,
-            cx,
-            captionY,
-            w < 23 ? 16 : w < 34 ? 19.5 : 22,
-            scene?.layer === '功能区域' ? zoneInks[n % zoneInks.length] : '#45566f',
-            true,
-          )
+          text(caption, cx, captionY, w < 23 ? 16 : w < 34 ? 19.5 : 22, '#45566f', true)
       }
       break
     case 'aisle':
@@ -189,7 +196,9 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
       break
   }
   if (!specs.length) return []
-  const c = center(p)
+  const c = center(p),
+    cos = Math.cos(p.rotation),
+    sin = Math.sin(p.rotation)
   return specs.map((spec) => {
     const dx = spec.x - cx,
       dy = spec.y - cy

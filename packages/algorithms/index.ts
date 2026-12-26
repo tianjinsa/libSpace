@@ -11,7 +11,10 @@ import {
 } from '../spatial'
 import type { Overview, ShelfAllocation, User } from '../shared'
 
-export function effects(id: string, state: Pick<Overview, 'faults' | 'closed' | 'emergency'>) {
+export function effects(
+  id: string,
+  state: Pick<Overview, 'faults' | 'closed' | 'emergency' | 'utilities'>,
+) {
   const scopes = ancestors(id)
   const lift = liftCode(id)
   const faults = state.faults.filter(
@@ -24,8 +27,21 @@ export function effects(id: string, state: Pick<Overview, 'faults' | 'closed' | 
     closed,
     faults,
     blocked: closed || faults.some((f) => f.blocking),
-    power: !!byId.get(id)?.power && !faults.some((f) => f.kind === '供电'),
+    power:
+      !!byId.get(id)?.power &&
+      !scopes.some((scope) => state.utilities?.[scope]?.power === false) &&
+      !faults.some((f) => f.kind === '供电'),
   }
+}
+/** A supply outage darkens the zone without changing the saved lamp switch.
+ * A fault on a seat or desk is downstream and cannot darken its parent. */
+export function zoneService(id: string, state: Pick<Overview, 'utilities' | 'faults'>) {
+  const scopes = ancestors(id)
+  const { light, power } = state.utilities?.[id] ?? { light: true, power: true }
+  const fault = state.faults.some((f) => f.kind === '供电' && scopes.includes(f.target))
+  const supplied = !fault && !scopes.some((s) => state.utilities?.[s]?.power === false)
+  const lit = supplied && !scopes.some((s) => state.utilities?.[s]?.light === false)
+  return { light, power, fault, supplied, lit }
 }
 export function conflict(a: number, b: number, c: number, d: number) {
   return a < d && c < b
