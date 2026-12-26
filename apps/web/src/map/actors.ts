@@ -150,12 +150,12 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
     const w = width - 1.35,
       d = depth - 1.4,
       y = storeyHeight * car.relative - 0.37
-    const accent = car.disabled ? '#d85454' : selected ? '#6453ec' : '#0f8c81'
+    const accent = selected ? '#6453ec' : '#0f8c81'
     const block = (u: number, v: number, h: number, ww: number, hh: number, dd: number, paint: string) =>
       piece(q.x + c * u + s * v, y + h, q.y + c * v - s * u, ww, hh, dd, paint, yaw, false, 0, p)
     const door = car.open
     const opening = w * 0.49
-    const light = car.disabled ? '#fc7878' : door > 0.02 ? '#73f6d2' : car.docked ? '#f2d58a' : '#b8cddd'
+    const light = car.disabled ? '#b8cddd' : door > 0.02 ? '#73f6d2' : car.docked ? '#f2d58a' : '#b8cddd'
     // Landing hardware is fixed to the floor, independently of the car.
     const hall = (u: number, v: number, h: number, ww: number, hh: number, dd: number, paint: string) =>
       block(u, depth / 2 + v, h - y, ww, hh, dd, paint)
@@ -210,7 +210,7 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
         0.15,
         0.35,
         0.08,
-        car.disabled ? '#ec614b' : '#78ffde',
+        car.disabled ? '#b8cddd' : '#78ffde',
       )
     }
     block(0, d / 2 - 0.12, 7.12, w, 0.45, 0.55, accent)
@@ -222,7 +222,7 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       w * 0.51,
       0.18,
       0.095,
-      car.disabled ? '#ffc5ad' : door > 0.6 ? '#b0ffe0' : '#e4f2ff',
+      car.disabled ? '#b8cddd' : door > 0.6 ? '#b0ffe0' : '#e4f2ff',
     )
     return { p, car, anchor: new T.Vector3(q.x, Math.max(7.8, y + 8.15), q.y) }
   }

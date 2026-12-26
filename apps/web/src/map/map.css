@@ -88,7 +88,7 @@
   background: #5245d5;
 }
 .lift-callout.off {
-  background: #953040;
+  background: #46566b;
 }
 .lift-line {
   margin: 10px 0 5px;
@@ -259,6 +259,52 @@
 .floor-title small {
   font-size: 0.83rem;
 }
+.floor-list button {
+  position: relative;
+}
+.floor-flag {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  right: 0;
+  top: 0;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+}
+.current-condition,
+.current-condition > span,
+.restriction-details div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--condition);
+  font-weight: 600;
+  font-size: 12px;
+}
+.current-condition {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.current-condition svg,
+.restriction-details svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.restriction-details {
+  padding: 11px;
+  background: #f5f7fb;
+  border-radius: 10px;
+  display: grid;
+  gap: 6px;
+}
+.restriction-details div {
+  font-size: 13px;
+}
+.legend i.hatched {
+  background: repeating-linear-gradient(-45deg, #fffc 0 2px, transparent 2px 4px);
+  outline: 1px solid var(--ink);
+}
 .floor-list,
 .zoom-buttons,
 .legend {
@@ -319,6 +365,10 @@
 }
 .legend {
   bottom: 19px;
+  width: max-content;
+  max-width: calc(100% - 154px);
+  flex-wrap: wrap;
+  justify-content: center;
   left: 50%;
   transform: translateX(-50%);
   gap: 15px;
@@ -347,6 +397,15 @@
   flex-direction: column;
   gap: 18px;
   scrollbar-width: thin;
+}
+.inspector:has(.internal-stack .page-jump) {
+  padding-bottom: 12px;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 118px;
+}
+.inspector .internal-stack:has(.page-jump) {
+  order: 1;
+  flex: 1 0 auto;
 }
 .inspector > * {
   flex-shrink: 0;
@@ -519,7 +578,7 @@
     z-index: 3;
   }
   .plan-scale {
-    bottom: 42px;
+    bottom: 68px;
     left: 10px;
     font-size: 10px;
   }
@@ -559,6 +618,26 @@
     padding: 5px 7px;
     font-size: 14px;
   }
+  .floor-title:has(.current-condition) h2 {
+    display: none;
+  }
+  .current-condition {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+    line-height: 14px;
+  }
+  .current-condition > span:nth-child(n + 3) {
+    display: none;
+  }
+  .current-condition > span {
+    font-size: 11px;
+    gap: 3px;
+  }
+  .current-condition svg {
+    width: 11px;
+    height: 11px;
+  }
   .floor-title small {
     display: none;
   }
@@ -595,8 +674,8 @@
     bottom: 7px;
     padding: 6px 9px;
     max-width: 96%;
-    overflow: auto;
-    gap: 8px;
+    gap: 5px 8px;
+    line-height: 15px;
   }
   .legend span {
     gap: 4px;

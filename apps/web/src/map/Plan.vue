@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch, shallowRef } from 'vue'
 import { Application, Container, Graphics, Text } from 'pixi.js'
 import type { Scene, MapViewpoint } from './model'
-import { hitTest, tint, zoneFills, info, meetingLayout, arrows, face } from './model'
+import { hitTest, contents, tint, zoneFills, info, meetingLayout, arrows, face } from './model'
 import { mapDetailScale, mapLabelFont, mapLabelPixels, mapLabels, mapSeatScale } from './mapLabels'
 import { useMotion, shirts, type Motion } from './motion'
-import { useCamera } from './camera'
+import { useCamera, type Frame } from './camera'
+import StatusOverlay from './StatusOverlay.vue'
+const projection = shallowRef<Frame>()
+const overlayRef = ref<InstanceType<typeof StatusOverlay>>()
+function markerAt(pt: Point) {
+  const id = overlayRef.value?.pick(pt)
+  return id ? byId.get(id) : undefined
+}
 import {
   liftCode,
   readerSeed,
@@ -13,12 +20,12 @@ import {
   byId,
   floorOutline,
   facadeSegments,
+  wallThickness,
+  eastJoint,
   rad,
   eastOrigin,
-  corners,
   metres,
   court,
-  ringPoint,
 } from '../store'
 import type { Point, Place } from '../store'
 const props = defineProps<{ scene: Scene; initialView?: MapViewpoint }>()
@@ -90,7 +97,6 @@ let drawingScale = 1,
   frame = 0
 const ruler = ref({ w: 0, label: '' })
 const U = mapLabelPixels
-let badges: Container[] = []
 const tip = ref<{ left: number; top: number; label: string; status: string }>()
 function inspect(pt?: Point) {
   if (!pt || !host.value || !app) {
@@ -100,7 +106,7 @@ function inspect(pt?: Point) {
   const { x, y } = pt,
     width = host.value.clientWidth,
     height = host.value.clientHeight
-  const p = hitTest(props.scene, cam.ground(pt))
+  const p = markerAt(pt) ?? hitTest(props.scene, cam.ground(pt))
   if (!p) {
     tip.value = undefined
     return
@@ -120,14 +126,12 @@ const request = () => {
       if (app && !disposed) app.render()
     })
 }
-function sizeBadges() {
-  for (const badge of badges) badge.scale.set(Math.min(1, 0.63 / drawingScale))
-}
 const cam = useCamera(
   false,
   () => props.scene.floor,
   (pose) => {
     if (!app) return
+    projection.value = pose
     drawingScale = pose.scale / U
     seatVisibility()
     stage.position.set(pose.cx, pose.cy)
@@ -136,14 +140,13 @@ const cam = useCamera(
     stage.scale.set(drawingScale)
     if (detailLayer) detailLayer.visible = drawingScale > mapDetailScale
     if (seatLayer) seatLayer.visible = drawingScale > mapSeatScale
-    sizeBadges()
     const length = [50, 20, 10, 5, 2, 1, 0.5, 0.2].find((m) => (m * pose.scale) / metres <= 91) ?? 0.2
     ruler.value = { w: (length * pose.scale) / metres, label: length + ' 米' }
     emit('scale', pose.zoom)
     request()
   },
-  (_, point) => {
-    const p = hitTest(props.scene, point)
+  (screen, point) => {
+    const p = markerAt(screen) ?? hitTest(props.scene, point)
     if (p) emit('select', p)
   },
   inspect,
@@ -165,14 +168,12 @@ function draw() {
   seatedLayer = new Container()
   seatVisibility()
   for (const obj of stage.removeChildren()) obj.destroy({ children: true })
-  badges = []
   const sc = props.scene,
     base = new Graphics(),
     wing = new Graphics(),
     rotary = new Graphics(),
     labels = new Container(),
-    overlay = new Graphics(),
-    overlayLabels = new Container()
+    overlay = new Graphics()
   let g = base
   wing.position.set(eastOrigin.x * U, eastOrigin.y * U)
   wing.rotation = rad
@@ -191,7 +192,6 @@ function draw() {
     seatLayer,
     pedestrians,
     overlay,
-    overlayLabels,
   )
   function box(
     x: number,
@@ -264,7 +264,7 @@ function draw() {
       0.72,
     )
   }
-  function chair(p: Place, fill: string, used = false) {
+  function chair(p: Place, fill: string) {
     const x = p.localX + p.w / 2,
       y = p.localY + p.h / 2
     const angle = (p.angle * Math.PI) / 180,
@@ -292,7 +292,6 @@ function draw() {
     }
     stroke(-0.36, 0.67, 0.36, 0.67, frame, 2.75)
     stroke(-0.43, 0.61, 0.43, 0.61, '#e6c593', 1.25)
-    if (used) disk(x, y, 0.31, '#fff')
   }
   function leaf(x: number, y: number, size: number) {
     disk(x, y, size, '#b9cdbb')
@@ -306,7 +305,8 @@ function draw() {
   const outlineXY = floorOutline(sc.floor).flatMap((p) => [p.x * U, p.y * U])
   g.poly(outlineXY.map((val, i) => val + (i % 2 ? 14 : 9))).fill('#c8d1df')
   g.poly(outlineXY).fill('#faf9f5')
-  for (const [a, b] of facadeSegments(sc.floor)) line(a.x, a.y, b.x, b.y, '#596c82', 10)
+  g.poly(eastJoint.flatMap((p) => [p.x * U, p.y * U])).fill('#65788e')
+  for (const [a, b] of facadeSegments(sc.floor)) line(a.x, a.y, b.x, b.y, '#596c82', wallThickness * U)
   function furniture(p: Place, color: (base: string) => string) {
     const { width: w, depth: h, lateral, offset, arm, cushions } = face(p)
     const x = p.localX + p.w / 2,
@@ -326,13 +326,12 @@ function draw() {
       box(x + d.x - rw / 2, y + d.y - rh / 2, rw, rh, fill, r, stroke, 0.97)
     }
     if (p.kind === 'gate') {
-      const stop = info(p, sc.state, sc.now).blocked
       panel(0, 0, w, h, '#435466', 0.2)
       panel(0, 0, w - 0.12, h - 0.38, '#b1c4ce', 0.17)
       if (p.design === 'reader') {
         panel(0, -1.07, 0.79, 0.68, '#20384c', 0.12)
-        panel(0, -1.1, 0.47, 0.34, stop ? '#ff8073' : '#58f3ce')
-        panel(0, 1.1, 0.24, 0.62, stop ? '#db545a' : '#018473')
+        panel(0, -1.1, 0.47, 0.34, '#58f3ce')
+        panel(0, 1.1, 0.24, 0.62, '#018473')
       }
       return
     }
@@ -428,10 +427,16 @@ function draw() {
           box(x + 0.06, y + 0.14, w - 0.12, h - 0.28, '#c8ad7b', 0)
           break
         }
+        if (p.design === 'sill') {
+          box(x, y, w, h, '#a0b0c1', 0)
+          box(x, y + 0.24, w, h - 0.48, '#d2dce6', 0)
+          break
+        }
         if (p.design === 'riser') {
           box(x, y, w, h, '#d5dfe8', 0)
-          for (const side of [-1, 1]) box(cx + side * 1.35 - 0.77, y + 1.3, 1.54, 7.62, '#c0cdda', 0.21)
-          for (let i = 0; i < 6; i++)
+          for (const side of [-1, 1])
+            box(cx + side * 1.35 - 0.77, y + 1.3, 1.54, h - 2.6, '#c0cdda', 0.21)
+          for (let i = 0; i * 1.23 + 1.64 < h - 1.3; i++)
             line(x + 0.6, y + i * 1.23 + 1.64, x + w - 0.6, y + i * 1.23 + 1.64, '#e9eff5', 1.25)
           break
         }
@@ -586,8 +591,9 @@ function draw() {
         }
         if (p.design === 'freight') {
           if (sc.floor === 'F01') {
+            const dock = center(byId.get('F01-LD01')!)
             for (const side of [-1, 1])
-              line(cx + side * 5.7, y + 5, cx + side * 5.7, y + 18, '#ceac73', 2.6)
+              line(dock.x + side * 5.7, y + 5, dock.x + side * 5.7, y + 18, '#ceac73', 2.6)
           }
         } else if (p.design === 'salon') {
           for (const step of [0, 12.7])
@@ -596,9 +602,7 @@ function draw() {
         break
       }
       case 'aisle': {
-        const floorColor = info(p, sc.state, sc.now).blocked
-          ? '#96a3b4'
-          : color(p.design === 'landing' ? '#d5e1eb' : paving)
+        const floorColor = color(p.design === 'landing' ? '#d5e1eb' : paving)
         if (p.design === 'arc') {
           g = rotary
           const arc = (start: number, stop: number, r: number, width: number, paint: string) => {
@@ -639,9 +643,20 @@ function draw() {
         break
       }
       case 'wall':
-        box(x, y, w, h, '#64768b', 0.05)
+        box(x, y, w, h, '#64768b', 0)
         break
       case 'door':
+        if (p.design === 'staff') {
+          const ink = color('#147869')
+          box(x, y, w, h, '#d5efe6', 0)
+          line(cx, y, cx + h, y, ink, 3)
+          g.moveTo((cx + h) * U, y * U)
+            .arc(cx * U, y * U, h * U, 0, Math.PI / 2)
+            .stroke({ color: '#749b9f', width: 1.5 })
+          box(x - 0.44, y + h + 0.2, 0.63, 1.27, '#354a5f', 0.1)
+          box(x - 0.39, y + h + 0.3, 0.37, 0.39, ink, 0.04)
+          break
+        }
         box(x, y, w, h, color('#faf9f5'), 0)
         {
           const dir = p.angle === 180 ? 1 : -1
@@ -706,11 +721,11 @@ function draw() {
         break
       }
       case 'seat': {
-        const status = info(p, sc.state, sc.now)
+        const status = contents(p, sc.state, sc.now)
         let paint = color('#90a5b8')
         if (paint === '#22c55e' && sc.layer === '综合状态') paint = p.power ? '#208c83' : '#649b89'
         if (p.design === 'sofa') sofa(p, paint === '#649b89' ? '#80b4a5' : paint)
-        else chair(p, paint, status.used)
+        else chair(p, paint)
         if (status.used && !active && sc.layer === '综合状态') {
           const m = new Graphics(),
             mid = center(p),
@@ -730,7 +745,7 @@ function draw() {
             cx + Math.sin(angle) * back,
             cy + Math.cos(angle) * back,
             p.design === 'sofa' ? 0.27 : 0.15,
-            status.color,
+            status.used ? '#8b5cf6' : status.slot ? '#3b82f6' : '#22c55e',
             '#fff',
             0.7,
           )
@@ -743,7 +758,7 @@ function draw() {
         const sw = w / 2 - 0.26,
           cap = 0.32,
           step = (h - 2 * cap) / 6
-        const inventory = info(p, sc.state, sc.now).shelf
+        const inventory = contents(p, sc.state, sc.now).shelf
         const fullness =
           k === 'storage' ? 1 : Math.min(1, (inventory?.available ?? 0) / (p.private ? 1440 : 72))
         const colors = ['#4f938a', '#e3c786', '#b97652', '#849cb8', '#766984', '#ce935b']
@@ -769,15 +784,8 @@ function draw() {
       }
       case 'room':
       case 'office': {
-        const s = info(p, sc.state, sc.now)
-        box(
-          x + 0.55,
-          y + 0.55,
-          w - 1.1,
-          h - 1.1,
-          active ? '#c7d2fe' : s.blocked ? '#f6d0cc' : '#f6f8fb',
-          0.08,
-        )
+        const s = contents(p, sc.state, sc.now)
+        box(x + 0.55, y + 0.55, w - 1.1, h - 1.1, active ? '#c7d2fe' : '#f6f8fb', 0.08)
         const layout = meetingLayout(p)
         const screen = cy + layout.screen
         if (k === 'room') {
@@ -820,18 +828,17 @@ function draw() {
         break
       }
       case 'lift': {
-        const code = liftCode(id)!,
-          stop = info(p, sc.state, sc.now).blocked || sc.escape || !!sc.state.emergency
+        const code = liftCode(id)!
         const car = new Container()
         const at = center(p)
         car.position.set(at.x * U, at.y * U)
         car.rotation = p.rotation
         carsLayer.addChild(car)
         const outer = new Graphics()
-          .roundRect(-w * 5, -h * 5, w * 10, h * 10, 4)
+          .rect(-w * 5, -h * 5, w * 10, h * 10)
           .fill(color('#405570'))
           .roundRect(-w * 5 + 6, -h * 5 + 6, w * 10 - 12, 28, 3)
-          .fill(stop ? '#962f3b' : '#142f49')
+          .fill('#142f49')
         const body = new Graphics()
           .roundRect(-w * 5 + 9, -h * 5 + 39, w * 10 - 18, h * 10 - 73, 3)
           .fill('#b7c9d9')
@@ -860,7 +867,7 @@ function draw() {
         break
       }
       case 'stair':
-        box(x, y, w, h, color('#247e73'), 0.29)
+        box(x, y, w, h, color('#247e73'), 0)
         {
           for (let j = 0; j < 10; j++)
             line(
@@ -919,31 +926,6 @@ function draw() {
     if (p.kind !== 'lift') label(p)
   }
   g = overlay
-  for (const p of sc.objects) {
-    const flag =
-      p.kind === 'lift'
-        ? info(p, sc.state, sc.now).blocked
-        : sc.state.faults.some((f) => f.target === p.id) ||
-          sc.state.closed.includes(p.id) ||
-          sc.state.emergency?.blocked.includes(p.id)
-    const tasks = sc.layer === '后勤任务' && sc.state.jobs.find((t) => t.target === p.id)
-    if (flag || tasks) {
-      const pt = p.design === 'arc' ? ringPoint(p.angle) : corners(p)[1]
-      const badge = new Container()
-      const ink = flag ? '#d83d46' : '#b45309'
-      const bg = new Graphics().circle(0, 0, 14).fill(ink).stroke({ color: '#fff', width: 2.4 })
-      const stamp = new Text({
-        text: tasks ? String(tasks.count) : '!',
-        resolution: 2,
-        style: { fontSize: 18, fontWeight: 'bold', fill: '#fff' },
-      })
-      stamp.anchor.set(0.5)
-      badge.addChild(bg, stamp)
-      badge.position.set(pt.x * U, pt.y * U)
-      badges.push(badge)
-      overlayLabels.addChild(badge)
-    }
-  }
   for (const path of sc.routes) {
     const points = path.points,
       paint = sc.escape ? '#058768' : '#4f46e5'
@@ -966,13 +948,18 @@ function draw() {
     disk(start.x, start.y, 0.32, '#fff')
     disk(end.x, end.y, 0.84, paint, '#fff', 2.3)
   }
-  sizeBadges()
   detailLayer.visible = drawingScale > mapDetailScale
   seatLayer.visible = drawingScale > mapSeatScale
   refreshMotion()
   request()
 }
-watch(() => props.scene, draw)
+watch(() => props.scene.signature, draw)
+watch(
+  () => props.scene.marks,
+  () => {
+    tip.value = undefined
+  },
+)
 onMounted(async () => {
   const pixi = new Application()
   try {
@@ -1025,6 +1012,12 @@ defineExpose({ focus, change, viewpoint, overview: cam.overview, lookDown: cam.l
     @pointerleave="tip = undefined"
     v-on="cam.events"
   >
+    <StatusOverlay
+      ref="overlayRef"
+      v-if="scene.marks.length && projection"
+      :marks="scene.marks"
+      :frame="projection"
+    />
     <div v-if="ruler.w" class="plan-scale" :style="{ width: ruler.w + 'px' }">{{ ruler.label }}</div>
     <div v-if="tip" class="map-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }">
       <b>{{ tip.label }}</b><small>{{ tip.status }}</small>

@@ -18,6 +18,7 @@ import {
   contains,
   floorPlaces,
   floorOutline,
+  wallThickness,
   court,
   metres,
   toEast,
@@ -94,8 +95,8 @@ describe('建筑和路线', () => {
     expect(effects(target, status).blocked).toBe(true)
     const guide = route(target, routeBlocks(status, 'F07'))!
     expect(guide.origin.id).toBe('F07-ST02')
-    expect(guide.points[0].x).toBeCloseTo(toEast(15.1, 9.625).x)
-    expect(guide.points[0].y).toBeCloseTo(toEast(15.1, 9.625).y)
+    expect(guide.points[0].x).toBeCloseTo(toEast(15.08, 9.68).x)
+    expect(guide.points[0].y).toBeCloseTo(toEast(15.08, 9.68).y)
     const end = guide.points.at(-1)!
     const behind = toEast(p.localX + p.w + 1.1, p.localY + p.h / 2)
     expect(end.x).toBeCloseTo(behind.x)
@@ -127,7 +128,21 @@ describe('建筑和路线', () => {
     expect(center(goods)).toEqual(center(byId.get('B01-FR01')!))
     expect(route(goods.id)).toBeNull()
     expect(route(goods.id, [], false, true)?.origin.kind).toBe('dock')
-    expect(route(goods.id, [], false, true, 'F01-ENT')).toBeNull()
+    const employee = 'F01-SD01'
+    expect(route(employee, [], false, false, 'F01-EL01')).toBeNull()
+    expect(route(goods.id, [], false, true, 'F01-ENT')).not.toBeNull()
+    const path = route(goods.id, [], false, true, 'F01-EL01')!.points
+    const door = center(byId.get(employee)!)
+    expect(
+      path.some(
+        (p, i) =>
+          i && p.y === door.y && path[i - 1].y === door.y && p.x > door.x && path[i - 1].x < door.x,
+      ),
+    ).toBe(true)
+    expect(route(goods.id, [employee], false, true, 'F01-EL01')).toBeNull()
+    expect(route(goods.id, [employee], false, true)?.origin.kind).toBe('dock')
+    expect(route('F01-WC01', [], true)?.origin.id).toBe('F01-EX04')
+    expect(route('F01-WC01', ['F01-EX04'], true)?.origin.id).not.toBe('F01-EX04')
     expect(floorOutline('B01')).not.toEqual(floorOutline('F01'))
     expect(byId.has('B01-AT01')).toBe(false)
     expect(byId.get('F01-AT01')?.design).toBe('garden')
@@ -140,6 +155,13 @@ describe('建筑和路线', () => {
           .filter((p) => ['lift', 'column', 'stair'].includes(p.kind))
           .map(center)
       expect(structure(f)).toEqual(structure('F01'))
+      const [west, east, south] = ['EL01', 'EL02', 'EL03'].map((id) => byId.get(f + '-' + id)!)
+      const stair = byId.get(f + '-ST01')!
+      expect(west.localX - stair.localX - stair.w).toBeCloseTo(wallThickness)
+      expect(west.localY).toBeCloseTo(stair.localY)
+      expect(east.localX + east.w).toBeCloseTo(byId.get(f + '-C08')!.localX)
+      expect(south.localX + south.w + wallThickness).toBeCloseTo(byId.get(f + '-ST03')!.localX)
+      expect(south.localY + south.h + wallThickness / 2).toBeCloseTo(178)
       if (['F01', 'B01'].includes(f)) continue
       expect(byId.get(f + '-AT01')?.design).toBe('void')
       const seats = list.filter((p) => p.kind === 'seat')
@@ -252,9 +274,9 @@ describe('仿真地图', () => {
     const down: Lift = { ...car, floor: 'F06', direction: '下行', trip: { to: 'B01', start, end } }
     expect(liftPose(down, end)).toMatchObject({ level: 0, floor: 'B01', open: 1 })
   })
-  it('四门各有多条通行道，读者从室外经闸机到目的地并沿路离开', () => {
+  it('五门各有多条通行道，读者从室外经闸机到目的地并沿路离开', () => {
     const doors = floorPlaces('F01').filter((p) => ['entrance', 'exit'].includes(p.kind))
-    expect(doors).toHaveLength(4)
+    expect(doors).toHaveLength(5)
     const at = 123456,
       target = 'F07-T016-S01'
     for (const door of doors) {

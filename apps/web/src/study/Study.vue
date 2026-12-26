@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { midnight, clockText, dayLabel, durations, quarters, rangeLabel } from './timing'
 import DayBar from './DayBar.vue'
 import TimeGrid from './TimeGrid.vue'
-import Paginator from 'primevue/paginator'
+import PageBar from '../components/PageBar.vue'
+import ResultView from '../components/ResultView.vue'
+import { useListView } from '../components/resultView'
 import {
   PlugZap,
   MapPin,
@@ -50,6 +52,12 @@ const room = ref(initial?.kind === 'room'),
   people = ref(1),
   first = ref(0)
 const design = ref('')
+const list = useListView('study')
+const pageSize = 12
+const page = computed({
+  get: () => Math.floor(first.value / pageSize) + 1,
+  set: (n: number) => (first.value = (n - 1) * pageSize),
+})
 // The draft lives only in this history entry. Back (including a phone's
 // system gesture) restores the time selection without exposing it in a URL.
 const draft = !props.quick && history.state?.studyDraft
@@ -187,6 +195,10 @@ function describe(p: Place) {
             : '可预约'
   const disabled =
     !!busy || s.blocked || !!(power.value && !s.power && !room.value) || people.value > p.capacity!
+  const area = nameOf(ancestors(p.id).find((x) => x.includes('-Z'))!)
+  const description = area + ' · ' + (room.value ? p.capacity + ' 人' : styleLabel(p))
+  const facilities = room.value ? p.services?.join(' · ') : s.power ? '有电源' : '无电源'
+  const notes = s.faults.map((f) => f.kind + '异常').join(' · ') || facilities
   return {
     p,
     s,
@@ -194,7 +206,9 @@ function describe(p: Place) {
     busy,
     state,
     disabled,
-    area: nameOf(ancestors(p.id).find((x) => x.includes('-Z'))!),
+    area,
+    description,
+    notes,
     score:
       (disabled ? 100 : 0) +
       s.faults.length * 8 +
@@ -253,7 +267,7 @@ watch(
 watch(
   () => result.value.length,
   (n) => {
-    if (first.value >= n) first.value = 0
+    if (first.value >= n) page.value = Math.max(1, Math.ceil(n / pageSize))
   },
 )
 watch(
@@ -291,7 +305,7 @@ async function confirm() {
 }
 </script>
 <template>
-  <div v-if="!quick" class="content study">
+  <div v-if="!quick" class="content paged study">
     <div class="section-head">
       <div>
         <h1>{{ isStudent ? '自习预约' : '自习资源' }}</h1>
@@ -390,39 +404,39 @@ async function confirm() {
     <div v-if="invalidTime" class="note warn">时间已过或超出 7 天范围，请重新选择。</div>
     <div v-else-if="clash" class="note warn">你已在此时段预约了 {{ clash.target }}，请调整时间。</div>
     <div class="between wrap">
-      <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
+      <div class="between wrap study-summary">
+        <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
+        <ResultView v-model="list" />
+      </div>
       <div class="time-key">
         <span>可选</span><span>本次</span><span>已占用</span
         ><small>每 15 分钟一格 · 最多提前 7 天</small>
       </div>
     </div>
-    <div class="grid seat-grid">
+    <div class="grid seat-grid" :class="{ 'seat-list': list }">
       <div
-        v-for="({ p, s, state, disabled, area, busy, slots }, i) in result.slice(first, first + 12)"
+        v-for="({ p, s, state, disabled, description, notes, busy, slots }, i) in result.slice(
+          first,
+          first + pageSize,
+        )"
         :key="p.id"
         class="panel resource"
         :class="{ preferred: first + i === 0 && !disabled }"
       >
-        <div class="row">
+        <div class="resource-heading">
           <div class="icon-box">
             <DoorOpen v-if="room" /><PlugZap v-else-if="s.power" /><Armchair v-else />
           </div>
-          <div class="grow">
+          <div class="between">
             <h3>{{ p.id }}</h3>
-            <small
-              >{{ area }} · {{ room ? p.capacity + ' 人' : styleLabel(p)
-              }}{{ s.power ? ' · 有电源' : '' }}</small
-            >
+            <Tag
+              :value="state"
+              :severity="s.blocked ? 'secondary' : busy ? 'info' : s.faults.length ? 'warn' : 'success'"
+            />
           </div>
-          <Tag
-            :value="state"
-            :severity="s.blocked ? 'secondary' : busy ? 'info' : s.faults.length ? 'warn' : 'success'"
-          />
+          <small :title="description">{{ description }}</small>
+          <small :title="notes" :class="{ warning: s.faults.length }">{{ notes }}</small>
         </div>
-        <div v-if="room" class="muted">{{ p.services?.join(' · ') }}</div>
-        <small v-if="s.faults.length" class="warning">{{
-          s.faults.map((f) => f.kind + '异常').join(' · ')
-        }}</small>
         <DayBar
           :date="date"
           :from="start"
@@ -441,13 +455,7 @@ async function confirm() {
       </div>
     </div>
     <div v-if="!result.length" class="empty"><Filter />没有符合条件的空间，请调整时间或筛选条件。</div>
-    <Paginator
-      v-if="result.length > 12"
-      v-model:first="first"
-      :rows="12"
-      :total-records="result.length"
-      :page-link-size="3"
-    />
+    <PageBar v-model:page="page" :rows="pageSize" :total="result.length" />
   </div>
   <Dialog
     :visible="!!selected"
@@ -465,6 +473,7 @@ async function confirm() {
         {{ selectedItem.area }} · {{ room ? '' : styleLabel(selected) + ' · '
         }}{{ room ? selected.capacity + ' 人研讨室' : selectedItem.s.power ? '电源插座席' : '自习座位' }}
       </p>
+      <small v-if="room">{{ selected.services?.join(' · ') }}</small>
       <div class="two">
         <label
           >预约日期<Select
@@ -628,6 +637,12 @@ async function confirm() {
 .choices {
   gap: 22px;
 }
+.study {
+  container: study / inline-size;
+}
+.study-summary {
+  gap: 16px;
+}
 .seat-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
 }
@@ -635,9 +650,33 @@ async function confirm() {
   padding: 17px;
   gap: 12px;
 }
-.resource h3 {
+.resource-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.resource-heading .icon-box {
+  grid-row: 1 / 4;
+}
+.resource-heading .between {
+  gap: 4px;
+}
+.resource-heading h3,
+.resource-heading .p-tag {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.resource-heading small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.resource-heading small.warning {
+  color: #b45309;
+}
+
 .resource-buttons {
   border-top: 1px solid var(--line);
   padding-top: 12px;
@@ -683,6 +722,86 @@ async function confirm() {
   }
   .filter-grid {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+.seat-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: white;
+}
+.seat-list .resource {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.85fr) minmax(160px, 1.25fr) auto;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  align-items: center;
+  padding: 12px 18px;
+  gap: 12px 28px;
+}
+.seat-list .resource + .resource {
+  border-top: 1px solid var(--line);
+}
+.seat-list .resource-buttons {
+  margin: 0;
+  padding: 0;
+  border: none;
+  gap: 10px;
+}
+.seat-list .resource-heading {
+  grid-template-columns: minmax(0, 1fr);
+}
+.seat-list .icon-box {
+  display: none;
+}
+.seat-list .resource-heading small {
+  grid-column: 1;
+}
+.seat-list .resource:hover {
+  background: #f8faff;
+}
+@container study (max-width: 770px) {
+  .seat-list .resource {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 20px;
+  }
+  .seat-list .resource-buttons {
+    grid-column: 1/-1;
+    justify-content: flex-end;
+  }
+}
+@container study (max-width: 550px) {
+  .study-summary {
+    width: 100%;
+    gap: 6px;
+  }
+  .study-summary h2 {
+    font-size: 1.04rem;
+  }
+  .seat-list .resource {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px;
+  }
+  .seat-list .resource-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .seat-list .resource-heading .between {
+    grid-column: 1/-1;
+  }
+  .seat-list .resource-heading small + small {
+    grid-column: 2;
+    max-width: 30vw;
+  }
+  .seat-list .resource-buttons {
+    justify-content: space-between;
+  }
+  .seat-list .resource-buttons .p-button {
+    min-height: 33px;
+    padding: 4px 8px;
   }
 }
 </style>

@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
+import PageJump from '../components/PageJump.vue'
 import { Search, Settings2 } from 'lucide-vue-next'
 import { useApp, formatTime } from '../store'
 import type { StudentInfo, Booking, Policy, World } from '../store'
@@ -14,6 +15,8 @@ const a = useApp(),
   edit = ref(false),
   selected = ref<Booking>(),
   reason = ref('')
+const first = ref(0)
+watch([tab, q], () => (first.value = 0))
 const filter = (s: StudentInfo) => s.name.includes(q.value.trim()) || s.id.includes(q.value.trim())
 const visible = computed(() =>
   students.value.filter((s) => filter(s) && (tab.value !== '受限学生' || s.banUntil > a.now)),
@@ -61,7 +64,7 @@ async function correct() {
 }
 </script>
 <template>
-  <div class="content">
+  <div class="content paged students">
     <div class="section-head">
       <div>
         <h1>预约管理</h1>
@@ -79,14 +82,16 @@ async function correct() {
         {{ name }}
       </button>
     </div>
-    <div class="panel">
+    <div class="panel registrations">
       <div class="search">
         <Search /><InputText v-model="q" type="search" placeholder="搜索姓名或账号" />
       </div>
       <DataTable
         v-if="tab !== '未到纠正'"
         :value="visible"
+        v-model:first="first"
         paginator
+        :always-show-paginator="false"
         :rows="12"
         :page-link-size="3"
         scrollable
@@ -113,12 +118,21 @@ async function correct() {
               :value="formatTime(data.banUntil) + ' 解除'"
               severity="danger" /><Tag v-else value="正常" severity="success" /></template
         ></Column>
+        <template #paginatorend>
+          <PageJump
+            :page="first / 12 + 1"
+            :pages="Math.ceil(visible.length / 12)"
+            @update:page="first = ($event - 1) * 12"
+          />
+        </template>
         <template #empty>暂无记录</template>
       </DataTable>
       <DataTable
         v-else
         :value="misses"
+        v-model:first="first"
         paginator
+        :always-show-paginator="false"
         :rows="10"
         :page-link-size="3"
         scrollable
@@ -133,6 +147,13 @@ async function correct() {
             ><Button size="small" outlined @click="selected = data">纠正</Button></template
           ></Column
         >
+        <template #paginatorend>
+          <PageJump
+            :page="first / 10 + 1"
+            :pages="Math.ceil(misses.length / 10)"
+            @update:page="first = ($event - 1) * 10"
+          />
+        </template>
         <template #empty>暂无未到记录</template>
       </DataTable>
     </div>
@@ -186,3 +207,18 @@ async function correct() {
     </form>
   </Dialog>
 </template>
+<style scoped>
+.registrations,
+.registrations :deep(.p-datatable) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.registrations {
+  padding-bottom: 12px;
+}
+.registrations :deep(nav:has(.page-jump)) {
+  bottom: 25px;
+}
+</style>

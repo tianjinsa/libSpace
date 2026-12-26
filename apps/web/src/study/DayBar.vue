@@ -2,11 +2,11 @@
 import { computed } from 'vue'
 import { day, conflict } from '../store'
 import type { Slot } from '../store'
-import { rangeLabel } from './timing'
+import { dayRangeLabel, rangeLabel } from './timing'
 const props = defineProps<{
   date: number
-  from: number
-  to: number
+  from?: number
+  to?: number
   slots: Slot[]
   min: number
   max: number
@@ -19,15 +19,15 @@ const pct = (t: number) => 100 * Math.max(0, Math.min(1, (t - props.date) / day)
 function rect(left: number, right: number) {
   return { left: pct(left) + '%', width: pct(right) - pct(left) + '%' }
 }
-const summary = computed(() =>
-  props.closed
-    ? '暂停使用'
-    : (visible.value.length
-        ? '已占用 ' + visible.value.map((b) => rangeLabel(b.starts, b.ends)).join('，')
-        : '当天暂无占用') +
-      '。所选 ' +
-      rangeLabel(props.from, props.to),
-)
+const summary = computed(() => {
+  const status = visible.value.length
+    ? '已占用 ' + visible.value.map((b) => dayRangeLabel(props.date, b.starts, b.ends)).join('，')
+    : '当天暂无占用'
+  if (props.closed) return '暂停使用。' + status
+  return props.from != null && props.to != null
+    ? status + '。所选 ' + rangeLabel(props.from, props.to)
+    : status
+})
 </script>
 <template>
   <div class="daybar" role="img" :aria-label="summary" :title="summary">
@@ -36,14 +36,14 @@ const summary = computed(() =>
       <template v-else>
         <i class="unavailable" :style="rect(date, min)"></i>
         <i class="unavailable" :style="rect(max, date + day)"></i>
-        <i class="selected" :style="rect(from, to)"></i>
+        <i v-if="from != null && to != null" class="selected" :style="rect(from, to)"></i>
       </template>
       <i
         v-for="b in visible"
         :key="b.starts"
         class="occupied"
         :style="rect(b.starts, b.ends)"
-        :title="'已占用 ' + rangeLabel(b.starts, b.ends)"
+        :title="'已占用 ' + dayRangeLabel(date, b.starts, b.ends)"
       ></i>
     </div>
     <div class="scale">

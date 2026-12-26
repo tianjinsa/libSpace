@@ -1,9 +1,11 @@
-import { effects, isFixture, contains, levels, tierCapacity } from '../store'
+import { states, statusIndex, statusSources, type StatusMark } from './status'
+import { effects, isFixture, isRoomDoor, contains, levels, tierCapacity } from '../store'
 import type { Overview, Place, Point } from '../store'
 export type MapViewpoint = Point & { floor: string; zoom: number; bearing: number; tilt: number }
 export type Path = { origin: Place; target: Place; points: Point[]; distance: number }
 export type Scene = {
-  signature?: string
+  signature: string
+  marks: StatusMark[]
   floor: string
   objects: Place[]
   internal: boolean
@@ -82,77 +84,70 @@ const catalogs = new WeakMap<
   {
     slots: Map<string, Overview['slots']>
     shelves: Map<string, Overview['shelves'][number]>
-    jobs: Map<string, Overview['jobs']>
   }
 >()
 function catalog(state: Overview) {
   let index = catalogs.get(state)
   if (!index) {
-    const slots = new Map<string, Overview['slots']>(),
-      jobs = new Map<string, Overview['jobs']>()
+    const slots = new Map<string, Overview['slots']>()
     for (const s of state.slots) {
       if (!slots.has(s.target)) slots.set(s.target, [])
       slots.get(s.target)!.push(s)
     }
-    for (const j of state.jobs) {
-      if (!jobs.has(j.target)) jobs.set(j.target, [])
-      jobs.get(j.target)!.push(j)
-    }
-    index = { slots, jobs, shelves: new Map(state.shelves.map((s) => [s.shelf, s])) }
+    index = { slots, shelves: new Map(state.shelves.map((s) => [s.shelf, s])) }
     catalogs.set(state, index)
   }
   return index
 }
-export function info(place: Place, state: Overview, now: number) {
-  const f = effects(place.id, state),
-    index = catalog(state)
+export function contents(place: Place, state: Overview, now: number) {
+  const index = catalog(state)
   const slot = index.slots.get(place.id)?.find((s) => s.starts <= now && s.ends > now)
   const shelf = index.shelves.get(place.id)
-  const tasks = index.jobs.get(place.id) ?? []
   const used = !!slot?.checked
-  const status = f.closed
-    ? '暂停开放'
-    : f.blocked
-      ? '故障停用'
-      : used
-        ? '使用中'
-        : slot
-          ? '已预约'
-          : f.faults.length
-            ? '服务受限'
-            : ['seat', 'room'].includes(place.kind)
-              ? '空闲'
-              : '正常开放'
-  const color = f.closed
-    ? palette.off
-    : f.blocked
-      ? palette.bad
-      : used
-        ? palette.busy
-        : slot
-          ? palette.reserved
-          : f.faults.length
-            ? palette.warn
-            : palette.free
-  return { ...f, slot, used, shelf, tasks, status, color }
+  return { slot, used, shelf }
+}
+export function info(place: Place, state: Overview, now: number) {
+  const f = effects(place.id, state)
+  const content = contents(place, state, now)
+  const sources = statusSources(place.id, statusIndex(state))
+  const primary =
+    sources.find((v) => v.status === 'emergency') ??
+    sources.find((v) => v.status !== 'limited') ??
+    sources[0]
+  const inherited = primary && primary.source !== place.id
+  const status = primary
+    ? (inherited ? (primary.source === 'ALL' ? '全馆' : primary.source) + ' · ' : '') +
+      states[primary.status].text
+    : content.used
+      ? '使用中'
+      : content.slot
+        ? '已预约'
+        : ['seat', 'room'].includes(place.kind)
+          ? '空闲'
+          : '正常开放'
+  const color = primary
+    ? states[primary.status].fill
+    : content.used
+      ? palette.busy
+      : content.slot
+        ? palette.reserved
+        : palette.free
+  return { ...f, ...content, sources, status, color }
 }
 export function tint(p: Place, scene: Scene, base: string) {
   if (!scene.escape && p.id === scene.selected)
     return ['zone', 'room', 'office', 'aisle'].includes(p.kind) ? '#b8c3ff' : palette.primary
-  const s = info(p, scene.state, scene.now),
-    layer = scene.layer
-  if (s.blocked) return s.closed ? palette.off : palette.bad
+  const layer = scene.layer
   if (scene.escape)
     return ['exit', 'stair', 'entrance'].includes(p.kind)
       ? '#059669'
       : p.kind === 'lift'
         ? '#fca5a5'
         : base
-  if (layer === '开放状态') return palette.free
-  if (layer === '后勤任务' && s.tasks.length) return palette.warn
+  const s = contents(p, scene.state, scene.now)
+  if (layer === '开放状态') return base
   if (layer === '供电服务' && ['seat', 'desk'].includes(p.kind))
-    return s.power ? palette.power : p.power ? palette.bad : '#cbd5e1'
-  if (layer === '设施环境' && s.faults.length) return palette.bad
+    return p.power ? palette.power : '#cbd5e1'
   if (p.kind === 'shelf' && s.shelf) {
     if (p.private) return layer === '图书库存' ? (s.shelf.available ? palette.power : palette.off) : base
     if (layer === '图书库存')
@@ -168,10 +163,8 @@ export function tint(p: Place, scene: Scene, base: string) {
           ? palette.warn
           : '#38bdf8'
   }
-  if (layer !== '功能区域') {
-    if (p.kind === 'seat' || p.kind === 'room') return s.color
-    if (s.faults.length) return palette.warn
-  }
+  if (layer !== '功能区域' && (p.kind === 'seat' || p.kind === 'room'))
+    return s.used ? palette.busy : s.slot ? palette.reserved : palette.free
   return base
 }
 export const legend = (layer: string, escape: boolean): [string, string][] =>
@@ -183,9 +176,8 @@ export const legend = (layer: string, escape: boolean): [string, string][] =>
       ]
     : layer === '供电服务'
       ? [
-          [palette.power, '有电源'],
+          [palette.power, '配有插座'],
           ['#cbd5e1', '普通座位'],
-          [palette.bad, '供电异常'],
         ]
       : layer === '图书库存'
         ? [
@@ -199,35 +191,21 @@ export const legend = (layer: string, escape: boolean): [string, string][] =>
               [palette.warn, '已分配 75% 以上'],
               [palette.bad, '已满'],
             ]
-          : layer === '开放状态'
-            ? [
-                [palette.free, '开放'],
-                [palette.off, '关闭'],
-                [palette.bad, '故障'],
-              ]
+          : layer === '开放状态' || layer === '设施环境'
+            ? []
             : layer === '后勤任务'
-              ? [
-                  [palette.warn, '未完成任务'],
-                  [palette.off, '关闭'],
-                ]
-              : layer === '设施环境'
+              ? [[palette.warn, '未完成任务']]
+              : layer === '功能区域'
                 ? [
-                    [palette.bad, '设施异常'],
-                    [palette.off, '关闭'],
+                    ['#4159a6', '分区编号'],
+                    ['#16786a', '公共服务'],
+                    ['#7252af', '阅读空间'],
                   ]
-                : layer === '功能区域'
-                  ? [
-                      ['#4159a6', '分区编号'],
-                      ['#16786a', '公共服务'],
-                      ['#7252af', '阅读空间'],
-                    ]
-                  : [
-                      [palette.free, '空闲'],
-                      [palette.reserved, '已预约'],
-                      [palette.busy, '使用中'],
-                      [palette.warn, '服务受限'],
-                      [palette.off, '停用'],
-                    ]
+                : [
+                    [palette.free, '空闲'],
+                    [palette.reserved, '已预约'],
+                    [palette.busy, '使用中'],
+                  ]
 // Place arrows by distance, so bends around the atrium and long straight runs both have direction.
 export function arrows(points: Point[]) {
   const result: { x: number; y: number; angle: number }[] = []
@@ -272,11 +250,12 @@ export function hitTest(scene: Scene, pt: Point) {
   for (let i = scene.objects.length - 1; i >= 0; i--) {
     const p = scene.objects[i]
     if ((p.kind === 'entrance' || p.kind === 'exit') && contains(p, pt.x, pt.y, 2.65)) return p
+    if (p.design === 'staff' && scene.internal && contains(p, pt.x, pt.y, 0.7)) return p
     if (p.kind === 'gate' && contains(p, pt.x, pt.y, 0.24))
       return scene.objects.find((o) => o.id === p.parent)
     if (
       isFixture(p) ||
-      p.kind === 'door' ||
+      isRoomDoor(p) ||
       (p.private && !scene.internal) ||
       !contains(p, pt.x, pt.y, 0.07)
     )

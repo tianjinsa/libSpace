@@ -1,3 +1,4 @@
+import { westCore, westLiftX } from './structure'
 import { salon } from './salon'
 import { stackSize, type AddPlace, type Builders, type Place } from './index'
 
@@ -264,7 +265,7 @@ export function mixedFloor(f: string, names: string[], b: Builders) {
   path(west, [
     [31.95, 9.8],
     [31.95, 23],
-    [22.8, 23],
+    [westLiftX, westCore.cross],
   ])
   path(west, [
     [31.95, 40.5],

@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch, shallowRef } from 'vue'
 import * as T from 'three'
 import { makeActors } from './actors'
 import { useMotion, shirts } from './motion'
-import { useCamera } from './camera'
+import { useCamera, type Frame } from './camera'
+import StatusOverlay from './StatusOverlay.vue'
+import { floorFootprint } from './status'
+import { floorShape, makeStatusGround } from './statusGround'
+const projection = shallowRef<Frame>()
+const overlayRef = ref<InstanceType<typeof StatusOverlay>>()
+const surfaces = makeStatusGround()
 import { makeGroundLabels } from './groundLabels'
 import { mapDetailScale, mapLabelPixels, mapSeatScale } from './mapLabels'
 import {
@@ -11,19 +17,20 @@ import {
   levelOf,
   storeyHeight,
   readerSeed,
-  corners,
   byId,
   isFixture,
   levels,
   tierCapacity,
-  floorOutline,
   facadeSegments,
+  isRoomDoor,
+  eastJoint,
+  wallThickness,
   court,
   cos,
   sin,
 } from '../store'
 import type { Place, Point } from '../store'
-import { tint, zoneFills, info, meetingLayout, arrows, face } from './model'
+import { tint, zoneFills, contents, meetingLayout, arrows, face } from './model'
 import type { Scene, MapViewpoint } from './model'
 const props = defineProps<{ scene: Scene; initialView?: MapViewpoint }>()
 const emit = defineEmits<{ select: [p: Place]; scale: [zoom: number]; fail: [message: string] }>()
@@ -58,6 +65,29 @@ let pieces: Piece[] = [],
   ready = false
 const live = makeActors(material, geometry, sphere)
 const groundLabels = makeGroundLabels()
+// Continuous annular sectors share the clipping polygon's angular subdivisions.
+// Tangent boxes leave pinholes at the outer edge when seen from above.
+const sectors = new Map<number, T.Mesh<T.RingGeometry, T.MeshLambertMaterial>>()
+function concourse(p: Place, paint: string) {
+  let mesh = sectors.get(p.angle)
+  if (!mesh) {
+    const ring = new T.RingGeometry(
+      court.radius - court.width / 2,
+      court.radius + court.width / 2,
+      32,
+      1,
+      (-(p.angle + 45) * Math.PI) / 180,
+      Math.PI / 2,
+    )
+    ring.rotateX(-Math.PI / 2)
+    mesh = new T.Mesh(ring, new T.MeshLambertMaterial())
+    mesh.position.set(court.x, 0.109, court.y)
+    sectors.set(p.angle, mesh)
+  }
+  mesh.userData.place = p
+  mesh.material.color.set(paint)
+  group.add(mesh)
+}
 const labelSurfaceY = new Map<string, number>()
 let labels: ReturnType<typeof live.update> = []
 const markers = new Map<string, HTMLDivElement>()
@@ -122,6 +152,14 @@ const batches = new Map<T.Object3D, Piece[]>()
 const highlight = new T.Color('#4f46e5')
 let slab: T.Mesh<T.ExtrudeGeometry, T.MeshLambertMaterial> | undefined,
   slabFloor = ''
+// The wedge at the junction is shared by every storey. Build it once.
+const jointGeometry = new T.ExtrudeGeometry(
+  new T.Shape(eastJoint.map((v) => new T.Vector2(v.x, -v.y))),
+  { depth: 5.24, bevelEnabled: false },
+)
+jointGeometry.rotateX(-Math.PI / 2)
+const jointMaterial = new T.MeshLambertMaterial({ color: '#a4b3c5' })
+scene.add(new T.Mesh(jointGeometry, jointMaterial))
 const slabMaterial = new T.MeshLambertMaterial({ color: '#f2f1eb' })
 function deck() {
   const floor = props.scene.floor
@@ -131,16 +169,7 @@ function deck() {
     slab.geometry.dispose()
   }
   slabFloor = floor
-  const shape = new T.Shape(floorOutline(floor).map((v) => new T.Vector2(v.x, -v.y)))
-  if (floor !== 'F01' && floor !== 'B01') {
-    const hole = new T.Path()
-    hole.absarc(court.x, -court.y, 9.65, 0, Math.PI * 2, false)
-    shape.holes.push(hole)
-  }
-  for (const p of props.scene.objects)
-    if (p.kind === 'lift') {
-      shape.holes.push(new T.Path(corners(p, -0.12).map((q) => new T.Vector2(q.x, -q.y))))
-    }
+  const shape = floorShape(floorFootprint(floor))
   const geo = new T.ExtrudeGeometry(shape, { depth: 1.1, bevelEnabled: false, curveSegments: 32 })
   geo.rotateX(-Math.PI / 2)
   geo.translate(0, -1.1, 0)
@@ -298,9 +327,8 @@ function localBox(p: Place) {
 function furnishing(p: Place, color: (base: string) => string) {
   const block = localBox(p),
     { width: w, depth: d, arm, cushions } = face(p)
-  const stop = info(p, props.scene.state, props.scene.now).blocked
   if (p.kind === 'gate') {
-    const light = stop ? '#ff6257' : '#40e9bb'
+    const light = '#40e9bb'
     block(0, 0, 1.36, w, 2.72, d, '#607788')
     block(0, 0, 2.78, w + 0.09, 0.2, d, '#ccdade')
     for (const edge of [-1, 1]) {
@@ -390,7 +418,7 @@ function furnishing(p: Place, color: (base: string) => string) {
 function make(p: Place) {
   const sc = props.scene,
     { x, y: z } = center(p),
-    s = info(p, sc.state, sc.now),
+    s = contents(p, sc.state, sc.now),
     color = (base: string) => tint(p, sc, base)
   switch (p.kind) {
     case 'zone': {
@@ -467,10 +495,15 @@ function make(p: Place) {
         }
         break
       }
+      if (p.design === 'sill') {
+        roomBox(p, 1.4, 2.8, '#9babbf')
+        roomBox(p, 2.9, 0.2, '#cbd9e7')
+        break
+      }
       if (p.design === 'riser') {
         roomBox(p, 2.46, 4.92, '#9aa7b4')
         roomBox(p, 5.11, 0.37, '#d5dfe8')
-        for (const sign of [-1, 1]) add(x + 1.35 * sign, 5.35, z, 1.54, 0.12, 7.62, '#bccad7', p)
+        for (const sign of [-1, 1]) add(x + 1.35 * sign, 5.35, z, 1.54, 0.12, p.h - 2.6, '#bccad7', p)
         break
       }
       const glass = p.design === 'glazed'
@@ -625,13 +658,16 @@ function make(p: Place) {
     }
     case 'freight':
       roomBox(p, 0.16, 0.3, color('#b69563'))
+      // Lettering rests on the canopy so the shaft wall cannot hide the B01 sign.
+      roomBox(p, 5.5, 0.22, color('#d8b783'))
       for (const sign of [-1, 1]) add(x + sign * (p.w / 2 - 0.25), 2.7, z, 0.5, 5.4, p.h, '#8e795c', p)
       add(x, 2.7, p.y + p.h - 0.25, p.w, 5.4, 0.5, '#8e795c', p)
       add(x, 5.4, p.y + 0.18, p.w, 0.4, 0.4, '#c79542', p)
       break
     case 'dock':
       roomBox(p, 0.17, 0.3, color('#bc8d48'))
-      for (let i = -3; i < 4; i++) add(x + i * 2, 0.36, z, 0.7, 0.08, p.h - 0.28, '#fae4b6', p, 0.3)
+      for (let i = 0; i < 4; i++)
+        add(p.x + 0.9 + i * 0.61, 0.36, z, 0.25, 0.08, p.h - 0.28, '#fae4b6', p, 0.3)
       break
     case 'locker':
       roomBox(p, 2, 4, '#b18d64')
@@ -650,24 +686,24 @@ function make(p: Place) {
       roomBox(p, 2.48, 0.3, '#eaf2f6')
       add(x, 2.73, z, p.w * 0.7, 0.27, p.h * 0.48, '#405978', p)
       break
-    case 'aisle':
     case 'door':
-      if (p.design === 'arc') {
-        for (let i = 0; i < 24; i++) {
-          const a = ((p.angle - 45 + ((i + 0.5) * 90) / 24) * Math.PI) / 180
-          add(
-            x + Math.cos(a) * court.radius,
-            0.064,
-            z + Math.sin(a) * court.radius,
-            court.width,
-            0.09,
-            1.21,
-            color('#d1dee7'),
-            p,
-            -a,
-          )
-        }
-      } else roomBox(p, 0.05, 0.08, color('#d1dee7'))
+      roomBox(p, 0.05, 0.08, color('#d1dee7'))
+      if (p.design === 'staff') {
+        const frame = color('#28655e')
+        for (const sign of [-1, 1])
+          add(x, 3.47, z + sign * (p.h / 2 - 0.1), p.w + 0.1, 6.94, 0.2, frame, p)
+        add(x, 6.98, z, p.w + 0.1, 0.32, p.h, frame, p)
+        // The leaf opens inward. Its clear side faces the staff route.
+        add(x + p.h / 2, 3.32, p.y + 0.15, p.h, 6.6, 0.19, '#588a81', p)
+        add(x + p.h / 2, 4.45, p.y + 0.15, p.h - 1.2, 2.15, 0.21, '#b4e3e2', p)
+        add(x + p.h - 0.55, 3.1, p.y + 0.34, 0.75, 0.12, 0.2, '#dae3ef', p)
+        add(p.x - 0.12, 3.36, p.y + p.h + 0.8, 0.24, 1.36, 0.77, '#293d54', p)
+        add(p.x - 0.26, 3.67, p.y + p.h + 0.8, 0.04, 0.18, 0.52, '#77f8ca', p)
+      }
+      break
+    case 'aisle':
+      if (p.design === 'arc') concourse(p, color('#d1dee7'))
+      else roomBox(p, 0.05, 0.08, color('#d1dee7'))
       break
     case 'wall':
       roomBox(p, 1.35, 2.7, '#abb9cd')
@@ -968,7 +1004,7 @@ function build() {
       (a.y + b.y) / 2,
       Math.hypot(b.x - a.x, b.y - a.y),
       1.14,
-      0.58,
+      wallThickness,
       '#9babbf',
       undefined,
       -Math.atan2(b.y - a.y, b.x - a.x),
@@ -1024,6 +1060,7 @@ const cam = useCamera(
   () => props.scene.floor,
   (pose) => {
     if (!renderer || !camera) return
+    projection.value = pose
     const { width, height, scale, cx, cy, bearing, tilt, x, y } = pose
     camera.left = -cx / scale
     camera.right = (width - cx) / scale
@@ -1058,19 +1095,26 @@ function resize() {
 }
 function pick(pt: Point) {
   if (!ready || !host.value) return
+  const id = overlayRef.value?.pick(pt)
+  const target = id && byId.get(id)
+  if (target) {
+    emit('select', target)
+    return
+  }
   raycaster.setFromCamera(
     new T.Vector2((pt.x / host.value.clientWidth) * 2 - 1, 1 - (pt.y / host.value.clientHeight) * 2),
     camera,
   )
   for (const hit of raycaster.intersectObjects([...group.children, ...live.meshes], false)) {
-    const p =
+    const p: Place | undefined =
+      hit.object.userData.place ??
       batches.get(hit.object)?.[hit.instanceId ?? -1]?.object ??
       live.hit(hit.object, hit.instanceId ?? -1)
     if (p?.kind === 'gate') {
       emit('select', byId.get(p.parent)!)
       break
     }
-    if (p && !isFixture(p) && p.kind !== 'door' && (!p.private || props.scene.internal)) {
+    if (p && !isFixture(p) && !isRoomDoor(p) && (!p.private || props.scene.internal)) {
       emit('select', p)
       break
     }
@@ -1091,11 +1135,13 @@ onMounted(() => {
     scene.add(
       group,
       groundLabels.group,
+      surfaces.group,
       ...live.meshes,
       new T.HemisphereLight('#ffffff', '#c1cfdf', 1.8),
       sun,
     )
     ready = true
+    updateStatuses()
     resize()
     build()
     const p = byId.get(props.scene.selected)
@@ -1112,7 +1158,13 @@ onMounted(() => {
     fail()
   }
 })
-watch(() => props.scene, build)
+function updateStatuses() {
+  if (!renderer || !ready) return
+  surfaces.update(props.scene.marks, renderer.getPixelRatio())
+  render()
+}
+watch(() => props.scene.marks, updateStatuses)
+watch(() => props.scene.signature, build)
 onBeforeUnmount(() => {
   alive = false
   ready = false
@@ -1120,11 +1172,19 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   release()
   live.dispose()
+  surfaces.dispose()
+  for (const mesh of sectors.values()) {
+    mesh.geometry.dispose()
+    mesh.material.dispose()
+  }
+  sectors.clear()
   groundLabels.dispose()
   for (const label of markers.values()) label.remove()
   markers.clear()
   slab?.geometry.dispose()
   slabMaterial.dispose()
+  jointGeometry.dispose()
+  jointMaterial.dispose()
   material.dispose()
   geometry.dispose()
   sphere.dispose()
@@ -1149,5 +1209,13 @@ defineExpose({
     aria-label="3D 楼层地图"
     tabindex="0"
     v-on="cam.events"
-  ></div>
+  >
+    <StatusOverlay
+      ref="overlayRef"
+      v-if="props.scene.marks.length && projection"
+      three
+      :marks="props.scene.marks"
+      :frame="projection"
+    />
+  </div>
 </template>

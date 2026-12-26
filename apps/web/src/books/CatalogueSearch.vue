@@ -237,9 +237,12 @@ const categories = computed(() => choices('category')),
         <span
           ><strong>{{ (form.grouped ? editions : total).toLocaleString() }}</strong> 个版本</span
         >
-        <small v-if="loading" class="refreshing">检索中…</small>
+        <small class="refreshing" :class="{ pending: loading }" aria-live="polite">{{
+          loading ? '检索中…' : ''
+        }}</small>
       </template>
     </div>
+    <slot />
     <div v-if="!deep" class="display-options">
       <button
         class="merge"
@@ -460,6 +463,15 @@ const categories = computed(() => choices('category')),
   gap: 10px;
   flex-wrap: wrap;
 }
+.summary .refreshing {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.summary:has(.pending) strong {
+  color: var(--primary);
+}
 .summary strong {
   font-size: 1.15rem;
   font-variant-numeric: tabular-nums;
@@ -580,7 +592,6 @@ const categories = computed(() => choices('category')),
 }
 @media (max-width: 510px) {
   .summary {
-    width: 100%;
     gap: 8px;
   }
   .display-options {
@@ -823,6 +834,18 @@ const categories = computed(() => choices('category')),
     border: 1px solid var(--line);
     align-items: center;
     min-height: 38px;
+  }
+}
+@container catalogue (min-width: 960px) and (max-width: 1070px) {
+  .display-options {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+@container catalogue (max-width: 640px) {
+  .display-options {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 </style>

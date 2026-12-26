@@ -22,5 +22,8 @@ export const durations = Array.from({ length: 23 }, (_, i) => {
 })
 export const quarters = (date: number) =>
   Array.from({ length: day / bookingStep }, (_, i) => date + i * bookingStep)
+// Clip a reservation to one calendar day, using 24:00 for its right edge.
+export const dayRangeLabel = (date: number, start: number, end: number) =>
+  clockText(Math.max(start, date)) + ' – ' + (end >= date + day ? '24:00' : clockText(end))
 export const rangeLabel = (start: number, end: number) =>
   clockText(start) + ' – ' + (midnight(end) > midnight(start) ? '次日 ' : '') + clockText(end)

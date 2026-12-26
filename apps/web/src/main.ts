@@ -46,6 +46,13 @@ app
       today: '今天',
       clear: '清空',
       firstDayOfWeek: 1,
+      aria: {
+        firstPageLabel: '首页',
+        prevPageLabel: '上一页',
+        nextPageLabel: '下一页',
+        lastPageLabel: '末页',
+        pageLabel: '第 {page} 页',
+      },
       dayNamesMin: ['日', '一', '二', '三', '四', '五', '六'],
       monthNames: Array.from({ length: 12 }, (_, i) => i + 1 + ' 月'),
     },

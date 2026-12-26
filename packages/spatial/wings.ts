@@ -1,3 +1,4 @@
+import { freightBay, inset } from './structure'
 import { enclosed } from './building'
 import { salon } from './salon'
 import { stackSize, type AddPlace, type Builders, type Place } from './index'
@@ -49,7 +50,7 @@ export function otherFloor(f: string, names: string[], b: Builders) {
   const nw = zone(
     west,
     1,
-    lobby ? 61.5 : 31.5,
+    lobby ? freightBay.east + inset : 31.5,
     2,
     lobby ? 45 : 75,
     40,
@@ -97,6 +98,11 @@ export function otherFloor(f: string, names: string[], b: Builders) {
       '综合办公室',
       '学科服务部',
     ]
+    const officeWidth = (90 - inset - 18.95) / 3
+    // The external window bench spans the structural columns behind the offices.
+    east('WS03', 'partition', '办公窗台', 18.95, inset, 3 * officeWidth, 2.3 - inset, f, {
+      design: 'sill',
+    })
     for (let i = 0; i < 6; i++)
       enclosed(
         b,
@@ -104,13 +110,15 @@ export function otherFloor(f: string, names: string[], b: Builders) {
         ne.id,
         'OF00' + (i + 1),
         offices[i],
-        18.95 + (i % 3) * 23.52,
+        18.95 + (i % 3) * officeWidth,
         i < 3 ? 2.3 : 32.5,
-        23.52,
+        officeWidth,
         i < 3 ? 21.7 : 22.5,
         i < 3,
+        0,
+        i % 3 !== 0,
       )
-    east('C16', 'aisle', '办公内廊', 17, 24.25, 68, 8, f, { design: 'main' })
+    east('C16', 'aisle', '办公内廊', 17, 24, 73 - inset, 8.5, f, { design: 'main' })
     path(
       east,
       [
@@ -262,6 +270,7 @@ export function otherFloor(f: string, names: string[], b: Builders) {
           depth,
           bottom,
           caps[i],
+          i > 0,
         )
         path(add, [
           [cx, front + (bottom ? 1.3 : -1.3)],
@@ -271,7 +280,7 @@ export function otherFloor(f: string, names: string[], b: Builders) {
     }
     bank(west, nw, [1, 2, 9, 12, 13], [4, 6, 8, 6, 4], 31.8, 23, 15, 19, true, '研讨室')
     bank(west, sw, [5, 6, 10, 14, 15], [4, 6, 10, 6, 4], 31.8, 55.6, 15, 19, false, '协作室')
-    enclosed(b, west, end.id, 'MR011', '无障碍研讨室', 0.25, 55.6, 22, 16, false, 4)
+    enclosed(b, west, end.id, 'MR011', '无障碍研讨室', inset, 55.6, 22.25 - inset, 16, false, 4)
     path(west, [
       [11.25, 48.5],
       [11.25, 54.3],
@@ -303,8 +312,8 @@ export function otherFloor(f: string, names: string[], b: Builders) {
       [79, 79],
     ])
     for (const x of [36, 61, 86]) row(west, sw, x, 82, 3, 79, 103)
-    bank(east, ne, [3, 16, 4, 17], [8, 6, 10, 8], 19, 32.5, 17.64, 22, true, '多媒体室')
-    bank(east, se, [7, 18, 8, 19], [8, 6, 12, 8], 19, 70, 17.64, 22, false, '学术讨论室')
+    bank(east, ne, [3, 16, 4, 17], [8, 6, 10, 8], 19, 32.5, (71 - inset) / 4, 22, true, '多媒体室')
+    bank(east, se, [7, 18, 8, 19], [8, 6, 12, 8], 19, 70, (71 - inset) / 4, 22, false, '学术讨论室')
     path(east, [
       [17, 29],
       [86, 29],

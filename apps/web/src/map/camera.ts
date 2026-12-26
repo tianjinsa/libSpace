@@ -3,7 +3,7 @@ import { W, H, center, court, ringPoint, type Place, type Point } from '../store
 import type { MapViewpoint } from './model'
 
 type Pose = Point & { zoom: number; bearing: number; tilt: number }
-type Frame = Pose & { width: number; height: number; scale: number; cx: number; cy: number }
+export type Frame = Pose & { width: number; height: number; scale: number; cx: number; cy: number }
 const home = (): Pose => ({ x: W / 2, y: H / 2, zoom: 1, bearing: 0, tilt: 0.54 })
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -39,7 +39,7 @@ export function useCamera(
     if (!width || !height) return
     pose.x = clamp(pose.x, (-width * 0.29) / (fit * pose.zoom), W + (width * 0.29) / (fit * pose.zoom))
     pose.y = clamp(pose.y, (-height * 0.29) / (fit * pose.zoom), H + (height * 0.29) / (fit * pose.zoom))
-    paint({ ...pose, width, height, scale: fit * pose.zoom, cx, cy })
+    paint({ ...pose, tilt: tilt(), width, height, scale: fit * pose.zoom, cx, cy })
   }
   const stop = () => {
     cancelAnimationFrame(raf)

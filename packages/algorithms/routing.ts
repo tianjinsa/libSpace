@@ -248,7 +248,14 @@ function build(floor: string, blocked: Set<string>, internal: boolean) {
   return { off, nodes, access, clear }
 }
 type Network = ReturnType<typeof build>
-function shortest(graph: Network, floor: string, evacuate: boolean, exclude: string, from: string) {
+function shortest(
+  graph: Network,
+  floor: string,
+  evacuate: boolean,
+  exclude: string,
+  from: string,
+  allowDock: boolean,
+) {
   const { nodes, access } = graph
   const costs = new Float64Array(nodes.length).fill(Infinity),
     prev = new Int32Array(nodes.length).fill(-1)
@@ -275,6 +282,8 @@ function shortest(graph: Network, floor: string, evacuate: boolean, exclude: str
           from === p.id &&
           ['water', 'restroom', 'lounge', 'shelf', 'kiosk', 'printer', 'counter'].includes(p.kind))
       ) ||
+      // The goods shutter is never a shortcut into the public library.
+      (p.kind === 'dock' && !allowDock) ||
       p.id === exclude ||
       (from && p.id !== from) ||
       (evacuate && (p.kind === 'lift' || (p.floor === 'F01' && p.kind === 'stair')))
@@ -343,11 +352,12 @@ export function route(
   const { graph, search } = networks.get(key)!
   if (graph.off(target)) return null
   const exclude = gates.includes(target.kind) ? id : ''
-  const signature = [evacuate, exclude, from].join('|')
+  const allowDock = floor === 'F01' && !!target.private
+  const signature = [evacuate, exclude, from, allowDock].join('|')
   if (!search.has(signature)) {
     // Limit per-floor origin trees when readers take trips to different shelves.
     if (search.size >= 18) search.delete(search.keys().next().value!)
-    search.set(signature, shortest(graph, floor, evacuate, exclude, from))
+    search.set(signature, shortest(graph, floor, evacuate, exclude, from, allowDock))
   }
   const { costs, prev, roots } = search.get(signature)!
   let pick: ReturnType<typeof graph.access>[number] | undefined,

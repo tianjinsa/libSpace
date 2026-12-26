@@ -1,5 +1,7 @@
 import { liftCodes, type LiftCode } from '../shared'
 import { publicFloor, basement } from './building'
+import { eastCore, eastOrigin, eastReturn, inset, wingAngle } from './structure'
+export { eastOrigin, wallThickness } from './structure'
 import { partitions } from './partitions'
 import { mixedFloor } from './study'
 export { deskStyles } from './study'
@@ -116,23 +118,34 @@ export type Builders = {
 }
 export const pad = (n: number, size = 2) => String(n).padStart(size, '0')
 export const center = (p: Place): Point => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 })
-export const rad = Math.PI / 6,
+export const rad = wingAngle,
   cos = Math.cos(rad),
   sin = Math.sin(rad)
-export const eastOrigin = { x: 190, y: 1 },
-  westOrigin = { x: 2, y: 56 }
+export const westOrigin = { x: 2, y: 56 }
 export const toEast = (x: number, y: number) => ({
   x: eastOrigin.x + x * cos - y * sin,
   y: eastOrigin.y + x * sin + y * cos,
 })
+const eastCorner = {
+  x: eastOrigin.x - (eastCore.shaftY - eastOrigin.y) * Math.tan(rad) + eastCore.back / cos,
+  y: eastCore.shaftY,
+}
+// Solid triangular return where the angled shaft and the straight service wall meet.
+export const eastJoint = [
+  eastCorner,
+  toEast(eastCore.back, eastReturn),
+  { x: eastCore.shaftX, y: eastCore.shaftY },
+  { x: eastCore.shaftX, y: eastCore.shaftY + inset },
+  { x: eastCorner.x, y: eastCore.shaftY + inset },
+]
 export const outline: Point[] = [
   { x: 2, y: 56 },
   { x: 125, y: 56 },
   { x: 125, y: 38 },
   // Project the east lift into a bay beyond the old facade. The entry stays flush with the stairs.
-  { x: 190 - 37 * Math.tan(rad) - 11.25 / cos, y: 38 },
-  toEast(-11.25, 33),
-  toEast(0, 33),
+  eastCorner,
+  toEast(eastCore.back, eastCore.north),
+  toEast(0, eastCore.north),
   toEast(0, 0),
   toEast(90, 0),
   { x: toEast(90, 0).x - (178 - toEast(90, 0).y) * Math.tan(rad), y: 178 },
@@ -287,6 +300,9 @@ export function facadeSegments(floor: string) {
   }
   return result
 }
+export const publicEntrances = floorPlaces('F01')
+  .filter((p) => p.kind === 'entrance' || p.kind === 'exit')
+  .map((p) => p.id)
 export const publicShelves = places.filter((p) => p.kind === 'shelf' && !p.private)
 export const internalShelves = places.filter((p) => p.kind === 'shelf' && p.private)
 export function shelfCategory(p: Place) {
@@ -307,6 +323,7 @@ export const visible = (id: string, internal: boolean) =>
 export function nameOf(id: string) {
   return byId.get(id)?.name ?? floors.find((f) => f.id === id)?.name ?? (id === 'ALL' ? '全馆' : id)
 }
+export const isRoomDoor = (p: Place) => p.kind === 'door' && p.design !== 'staff'
 export const isFixture = (p: Place) =>
   ['wall', 'window', 'column', 'partition', 'planter', 'gate'].includes(p.kind)
 export const scopes = [

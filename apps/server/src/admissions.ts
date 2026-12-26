@@ -10,7 +10,7 @@ import {
   type Ride,
   type LiftCode,
 } from '../../../packages/shared'
-import { floorPlaces, resources, byId } from '../../../packages/spatial'
+import { floorPlaces, resources, byId, publicEntrances } from '../../../packages/spatial'
 import { effects, conflict } from '../../../packages/algorithms'
 import { availability, change, type Context } from './context'
 import { active } from './study'
@@ -135,7 +135,6 @@ async function plan(ctx: Context, current: Current[], state: State, random: () =
     change(ctx, 'study')
   }
 }
-const portals = ['F01-ENT', 'F01-EX01', 'F01-EX02', 'F01-EX03']
 const gateFor: Record<LiftCode, string> = { EL01: 'F01-EX01', EL02: 'F01-EX03', EL03: 'F01-ENT' }
 export async function admitReaders(ctx: Context, random: () => number) {
   const { w, c, now } = ctx,
@@ -150,7 +149,7 @@ export async function admitReaders(ctx: Context, random: () => number) {
   )
   const state = await availability(c, w)
   const open = (id: string) => !effects(id, state).blocked
-  const gates = portals.filter(open)
+  const gates = publicEntrances.filter(open)
   if (!gates.length) return
   if ((s.nextPlan ?? 0) <= now) await plan(ctx, current, state, random)
   const flights = incoming(now)

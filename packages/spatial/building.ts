@@ -1,4 +1,18 @@
 import { courtLounges } from './salon'
+import {
+  eastCore,
+  eastLiftY,
+  eastReturn,
+  freightBay,
+  inset,
+  liftDepth,
+  liftWidth,
+  southCore,
+  southLiftX,
+  wallThickness,
+  westCore,
+  westLiftX,
+} from './structure'
 import { ringPoint, toEast, type Builders, type AddPlace, type Place, type XY } from './index'
 
 export function enclosed(
@@ -13,6 +27,7 @@ export function enclosed(
   h: number,
   bottom: boolean,
   capacity = 0,
+  sharedLeft = false,
 ) {
   const room = add(id, capacity ? 'room' : 'office', name, x, y, w, h, z, {
     angle: bottom ? 0 : 180,
@@ -25,7 +40,7 @@ export function enclosed(
     add(b.next('W'), 'wall', '隔墙', xx, yy, ww, hh, room.id)
   const front = bottom ? y + h - 0.55 : y,
     opening = 4
-  wall(x, y, 0.55, h)
+  if (!sharedLeft) wall(x, y, 0.55, h)
   wall(x + w - 0.55, y, 0.55, h)
   wall(x, bottom ? y : y + h - 0.55, w, 0.55)
   wall(x, front, (w - opening) / 2, 0.55)
@@ -38,23 +53,104 @@ export function enclosed(
 
 function cores(f: string, b: Builders) {
   const { west, east, global, next } = b
-  west('ST01', 'stair', '西疏散楼梯间', 0.2, 0.25, 15.2, 19.75)
-  east('ST02', 'stair', '东疏散楼梯间', 0.35, 0.25, 13.45, 18.75, f, {
+  const westLeft = westCore.stairWall + inset,
+    westRight = westCore.hallWall - inset,
+    westFront = inset + liftDepth
+  const southLeft = southCore.stairWall - inset - liftWidth,
+    southFront = southCore.front + inset
+  const eastTop = eastCore.north + inset,
+    eastWidth = eastReturn - eastCore.north - wallThickness
+  west(
+    'ST01',
+    'stair',
+    '西疏散楼梯间',
+    inset,
+    inset,
+    westCore.stairWall - wallThickness,
+    westCore.stairFront - wallThickness,
+  )
+  east('ST02', 'stair', '东疏散楼梯间', inset, inset, 14.17 - wallThickness, 19.36 - wallThickness, f, {
     angle: 90,
   })
-  global('ST03', 'stair', '南疏散楼梯间', 176, 163, 13, 14.75, f, {
+  global(
+    'ST03',
+    'stair',
+    '南疏散楼梯间',
+    southCore.stairWall + inset,
+    southFront,
+    southCore.outerWall - southCore.stairWall - wallThickness,
+    liftDepth,
+    f,
+    { angle: 180 },
+  )
+  west('EL01', 'lift', '1 号电梯 · 西馆', westLeft, inset, liftWidth, liftDepth, f, { capacity: 12 })
+  east(
+    'EL02',
+    'lift',
+    '2 号电梯 · 东馆',
+    eastCore.back + inset,
+    eastTop,
+    -eastCore.back - inset,
+    eastWidth,
+    f,
+    { capacity: 12, angle: 90 },
+  )
+  global('EL03', 'lift', '3 号电梯 · 南厅', southLeft, southFront, liftWidth, liftDepth, f, {
+    capacity: 12,
     angle: 180,
   })
-  west('EL01', 'lift', '1 号电梯 · 西馆', 17.5, 4, 10.6, 12, f, { capacity: 12 })
-  east('EL02', 'lift', '2 号电梯 · 东馆', -10.85, 33.7, 10.6, 11.7, f, { capacity: 12, angle: 90 })
-  global('EL03', 'lift', '3 号电梯 · 南厅', 162.5, 164, 10.6, 12, f, { capacity: 12, angle: 180 })
-  west('C07', 'aisle', '西馆电梯厅', 15.5, 16, 13.7, 7.2, f, { design: 'landing' })
-  east('C08', 'aisle', '东馆电梯厅', 0, 34.05, 14.1, 9, f, { design: 'landing' })
-  global('C09', 'aisle', '南厅电梯厅', 159.5, 155.2, 15.5, 8.8, f, { design: 'landing' })
-  west('WC01', 'restroom', '西馆卫生间', 0.55, 107.8, 29.7, 13.6, f, { angle: 180 })
-  global('WC02', 'restroom', '东馆卫生间', 125.6, 38.6, 29.4, 16.4)
-  global('WS02', 'partition', '给水管井', 155.06, 40.92, 6.26, 10.26, f, { design: 'riser' })
-  west('WT01', 'water', '西馆饮水区', 24.3, 33, 4.2, 4.5, f, { angle: 270 })
+  west(
+    'C07',
+    'aisle',
+    '西馆电梯厅',
+    westLeft,
+    westFront,
+    liftWidth,
+    westCore.officeBack - westFront,
+    f,
+    { design: 'landing' },
+  )
+  west(
+    'C19',
+    'aisle',
+    '西楼梯前室',
+    inset,
+    westCore.stairFront + inset,
+    westCore.stairWall,
+    westCore.officeBack - westCore.stairFront - inset,
+    f,
+    { design: 'landing' },
+  )
+  east('C08', 'aisle', '东馆电梯厅', 0, eastTop, 14.1, eastWidth, f, { design: 'landing' })
+  global('C09', 'aisle', '南厅电梯厅', southLeft, 155.2, liftWidth, southFront - 155.2, f, {
+    design: 'landing',
+  })
+  west('WC01', 'restroom', '西馆卫生间', inset, 107.8, 30.25 - inset, 122 - inset - 107.8, f, {
+    angle: 180,
+  })
+  global('WC02', 'restroom', '东馆卫生间', 125 + inset, 38 + inset, 30 - inset, 17 - inset)
+  global(
+    'WS02',
+    'partition',
+    '给水管井',
+    155,
+    38 + inset,
+    eastCore.shaftX - inset - 155,
+    51.6 - 38 - wallThickness,
+    f,
+    { design: 'riser' },
+  )
+  west(
+    'WT01',
+    'water',
+    '西馆饮水区',
+    24.3,
+    32.59 + inset,
+    westRight - 24.3,
+    37.93 - 32.59 - wallThickness,
+    f,
+    { angle: 270 },
+  )
   const office = f === 'F01' ? 'OF007' : 'OF001'
   enclosed(
     b,
@@ -62,10 +158,10 @@ function cores(f: string, b: Builders) {
     f,
     office,
     f === 'B01' ? '后勤办公室' : f.slice(2) + ' 层值班办公室',
-    0.18,
-    24.65,
-    18.92,
-    19.85,
+    inset,
+    westCore.officeBack,
+    19.1 - inset,
+    44.5 - westCore.officeBack,
     true,
   )
   for (const x of [1.6, 31.3, 57.1, 76.1, 105])
@@ -82,24 +178,24 @@ function landings({ west, east, global, path }: Builders) {
     [
       [7.7, 21.3],
       [7.7, 23],
-      [22.8, 23],
-      [22.8, 17.3],
+      [westLiftX, westCore.cross],
+      [westLiftX, inset + liftDepth + 1.3],
     ],
     'main',
   )
   path(
     west,
     [
-      [22.8, 23],
-      [22.8, 48.5],
+      [westLiftX, westCore.cross],
+      [westLiftX, 48.5],
     ],
     'main',
   )
   path(
     east,
     [
-      [15.1, 9.625],
-      [17, 9.625],
+      [14.17 - inset + 1.3, 9.68],
+      [17, 9.68],
       [17, 25.5],
     ],
     'main',
@@ -107,8 +203,8 @@ function landings({ west, east, global, path }: Builders) {
   path(
     east,
     [
-      [1.05, 39.55],
-      [9, 39.55],
+      [1.3, eastLiftY],
+      [9, eastLiftY],
       [9, 47.5],
       [17, 47.5],
     ],
@@ -117,7 +213,7 @@ function landings({ west, east, global, path }: Builders) {
   path(
     east,
     [
-      [9, 39.55],
+      [9, eastLiftY],
       [9, 26.55],
       [17, 26.55],
     ],
@@ -126,8 +222,8 @@ function landings({ west, east, global, path }: Builders) {
   path(
     global,
     [
-      [167.8, 162.7],
-      [167.8, 159],
+      [southLiftX, southCore.front + inset - 1.3],
+      [southLiftX, 159],
       [182.5, 159],
       [182.5, 161.7],
     ],
@@ -136,20 +232,49 @@ function landings({ west, east, global, path }: Builders) {
 }
 function freight(f: string, { west, path, next }: Builders) {
   const upper = f === 'F01'
-  const bay = west('Z90', 'zone', upper ? '外部收货区' : '入库缓冲区', 32.9, 0.4, 27.25, 40, f, {
-    private: true,
-    design: 'freight',
-  })
-  // A sealed loading bay has a single exterior shutter and a separate two-stop goods lift.
+  const bay = west(
+    'Z90',
+    'zone',
+    upper ? '外部收货区' : '入库缓冲区',
+    upper ? westCore.hallWall + inset : 32.9,
+    upper ? inset : 0.4,
+    upper ? freightBay.east - westCore.hallWall - wallThickness : 27.25,
+    upper ? freightBay.south - wallThickness : 40,
+    f,
+    { private: true, design: 'freight' },
+  )
+  // Deliveries still travel straight from the shutter to the goods lift.
   west('FR01', 'freight', '收货专梯 · F01 ↔ B01', 40, 21, 12, 10, bay.id, { private: true, angle: 180 })
   if (upper) {
     west('LD01', 'dock', '室外卸货口', 38, 0.45, 16, 4, bay.id, { private: true })
-    for (const [x, y, w, h] of [
-      [32.9, 0.5, 0.65, 40],
-      [59.5, 0.5, 0.65, 40],
-      [32.9, 40, 27.25, 0.65],
-    ])
-      west(next('W'), 'wall', '收货区防护墙', x, y, w, h, bay.id, { private: true })
+    west(
+      'SD01',
+      'door',
+      '收货区员工门',
+      westCore.hallWall - inset,
+      westCore.cross - freightBay.opening / 2,
+      wallThickness,
+      freightBay.opening,
+      bay.id,
+      { private: true, design: 'staff', angle: 270 },
+    )
+    path(
+      west,
+      [
+        [westLiftX, westCore.cross],
+        [38.5, westCore.cross],
+        [38.5, 13],
+      ],
+      'freight',
+    )
+    path(
+      west,
+      [
+        [38.5, 19.7],
+        [46, 19.7],
+      ],
+      'freight',
+    )
     path(
       west,
       [
@@ -205,10 +330,30 @@ export function publicFloor(f: string, b: Builders) {
   )
   west('C01', 'aisle', '西馆阅览长廊', 1, 44.5, 108, 8, f, { design: 'main' })
   east('C02', 'aisle', '东馆书香长廊', 2.5, 58, 86.5, 8, f, { design: 'main' })
-  global('C10', 'aisle', '南窗过道', 2.55, 155.2, 183, 7.6, f, { design: 'gallery' })
+  global(
+    'C10',
+    'aisle',
+    '南窗过道',
+    2 + inset,
+    155.2,
+    southCore.outerWall - 2 - wallThickness,
+    southCore.front - inset - 155.2,
+    f,
+    { design: 'gallery' },
+  )
   global('C12', 'aisle', '中庭南连廊', 124, 121, 8, 34.35, f, { design: 'link' })
   east('C13', 'aisle', '东馆连廊', 2.5, 65.9, 8, 44.1, f, { design: 'link' })
-  west('C14', 'aisle', '西馆门厅', 19.1, 23, 6.2, 21.55, f, { design: 'link' })
+  west(
+    'C14',
+    'aisle',
+    '西馆门厅',
+    19.1,
+    westCore.officeBack,
+    westCore.hallWall - inset - 19.1,
+    44.5 - westCore.officeBack,
+    f,
+    { design: 'link' },
+  )
   global('C15', 'aisle', '北服务廊', 124, 62, 8, 26, f, { design: 'link' })
   path(global, [[7, 104.5], xy(180)], 'main')
   path(global, [xy(90), [128, 159]], 'main')
@@ -259,7 +404,17 @@ export function publicFloor(f: string, b: Builders) {
   // Link the east and west service cores to the concourse, without inserting pods in the path.
   global('C17', 'aisle', '东馆前厅', 127.8, 58.2, 35.7, 7.6, f, { design: 'foyer' })
   east('C18', 'aisle', '东侧门厅', 14.1, 19.7, 4.8, 38.35, f, { design: 'link' })
-  global('WT02', 'water', '东馆嵌墙饮水机', 155.64, 52, 5.52, 2.92, f, { design: 'recess', angle: 0 })
+  global(
+    'WT02',
+    'water',
+    '东馆嵌墙饮水机',
+    155,
+    51.6 + inset,
+    eastCore.shaftX - inset - 155,
+    55 - 51.6 - inset,
+    f,
+    { design: 'recess', angle: 0 },
+  )
   global('K01', 'kiosk', '查询与签到', 114, 76.5, 7, 5)
   global('P01', 'printer', '打印与复印', 135, 76.5, 7, 5)
   path(global, [
@@ -349,6 +504,7 @@ export function publicFloor(f: string, b: Builders) {
     entry(west, 'EX01', '西馆出入口', 0, 48.5, 90, 3)
     entry(east, 'EX02', '东馆出入口', 90, 62, 270, 3)
     entry(east, 'EX03', '东侧门厅出入口', 0, 26.55, 90, 3)
+    entry(west, 'EX04', '西南出入口', 0, 103, 90, 3)
     entry(global, 'ENT', '图书馆正门', 142, 178, 180, 5)
     global('SV004', 'counter', '迎宾及问询', 147.3, 149.2, 15.6, 4)
     path(global, [
@@ -558,7 +714,17 @@ export function basement(f: string, names: string[], b: Builders) {
     [194, 129],
     [222, 129],
   ])
-  global('WT02', 'water', '库区饮水点', 155.64, 52, 5.52, 2.92, f, { design: 'recess' })
+  global(
+    'WT02',
+    'water',
+    '库区饮水点',
+    155,
+    51.6 + inset,
+    eastCore.shaftX - inset - 155,
+    55 - 51.6 - inset,
+    f,
+    { design: 'recess' },
+  )
   path(global, [
     [158.4, 56.22],
     [158.4, 64],

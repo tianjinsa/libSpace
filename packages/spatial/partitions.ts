@@ -1,3 +1,13 @@
+import {
+  eastCore,
+  eastReturn,
+  freightBay,
+  inset,
+  liftWidth,
+  southCore,
+  wallThickness,
+  westCore,
+} from './structure'
 import type { Builders, AddPlace } from './index'
 
 // Each opening is a real gap in the collision geometry. The centres are expressed
@@ -13,7 +23,7 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
     gates: Opening[],
     design: string,
   ) {
-    const t = design === 'glazed' ? 0.64 : 0.78
+    const t = design === 'glazed' ? 0.64 : wallThickness
     let a = start
     const piece = (b: number) => {
       if (b - a < 1.05) return
@@ -40,25 +50,31 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
     run(a, false, y, l, r, g, style)
   const v = (a: AddPlace, x: number, t: number, b: number, g: Opening[] = [], style = 'solid') =>
     run(a, true, x, t, b, g, style)
-  // Bound the stair landings and the recessed drinking points.
-  h(west, 20.36, 0.15, 15.8, [[7.8, 6.4]])
-  v(west, 15.8, 0.2, 20.7)
-  v(west, 28.92, 0.2, 44, [[23, 7.6]])
-  h(west, 32.59, 24.32, 28.92)
-  h(west, 37.93, 24.32, 28.92)
-  v(east, 14.17, 0.08, 19.6, [[9.625, 6]])
-  h(east, 19.36, 0.28, 14.5)
-  h(east, 33.34, -11.06, 0.08, [], 'glazed')
-  // The dispenser sits inside the recess and shares the washroom's flush frontage.
-  h(global, 51.6, 155, 161.75)
-  v(global, 161.75, 40.5, 51.6)
-  h(global, 40.5, 155, 161.75)
-  v(global, 161.75, 51.6, 55)
-  v(global, 155.3, 51.25, 55, [], 'glazed')
-  v(global, 175.57, 162.7, 177.9)
-  h(global, 162.64, 175.3, 189.35, [[182.5, 6.4]])
-  v(global, 189.42, 162.3, 177.14)
+  // The same walls bound the stairs, shafts and adjoining rooms. A door is a
+  // true break in the run, including the controlled staff entrance on F01.
+  h(west, westCore.stairFront, 0.15, westCore.stairWall, [[7.9, 6.4]])
+  v(west, westCore.stairWall, 0.2, westCore.stairFront + inset)
+  v(west, westCore.hallWall, 0.2, f === 'F01' ? freightBay.south + inset : 44, [
+    [westCore.cross, f === 'F01' ? freightBay.opening : 7.6],
+  ])
+  h(west, 32.59, 24.3, westCore.hallWall)
+  h(west, 37.93, 24.3, westCore.hallWall)
+  v(east, 14.17, 0.08, 19.36 + inset, [[9.68, 6]])
+  h(east, 19.36, 0.2, f === 'F01' || f === 'F08' || f === 'B01' ? 14.17 : 15.45)
+  h(east, eastReturn, eastCore.back + 0.1, 0)
+  // The washroom side wall also bounds the riser and water station.
+  h(global, 51.6, 155, eastCore.shaftX)
+  v(global, eastCore.shaftX, eastCore.shaftY, 55)
+  const { stairWall, front, outerWall, back } = southCore
+  v(global, stairWall - wallThickness - liftWidth, front - inset, back - 0.15)
+  v(global, stairWall, front - inset, back - 0.15)
+  h(global, front, stairWall, outerWall, [[182.5, 6.4]])
+  v(global, outerWall, front - inset, back - 0.15)
   if (f === 'B01') {
+    // On the wider basement slab the upper floor's facade becomes an internal shaft wall.
+    h(global, eastCore.shaftY, 125.4, 155.7)
+    h(east, eastCore.north, eastCore.back, 0)
+    v(east, eastCore.back, eastCore.north - inset, eastReturn)
     // Wide openings for book carts. Packing, repair and storage face different aisles.
     h(global, 99.75, 71.5, 122.5, [
       [81.3, 8],
@@ -104,8 +120,10 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
     return
   }
   if (f === 'F01') {
-    h(west, 43.75, 60.2, 107.2, [[91.5, 10]], 'glazed')
-    v(west, 107.2, 0.6, 44, [29], 'glazed')
+    v(west, freightBay.east, 0.2, freightBay.south + inset)
+    h(west, freightBay.south, westCore.hallWall, freightBay.east)
+    h(west, freightBay.south, freightBay.east, 107.2, [[91.5, 10]], 'glazed')
+    v(west, 107.2, 0.2, freightBay.south + 0.32, [29], 'glazed')
     h(west, 53.28, 0.12, 106.4, [[14.5, 9], 26, 38, [65, 13], 98], 'glazed')
     v(west, 30.22, 53.4, 97.55, [[77, 9]])
     h(west, 97.55, 0.15, 106.4, [26, [65, 13], 98], 'glazed')
@@ -116,7 +134,7 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
   }
   if (f === 'F08') {
     // Extend the shared party walls into the library facade and rear reading galleries.
-    v(west, 106.4, 0.4, 23, [[19, 5.5]], 'glazed')
+    v(west, 106.4, 0.2, 23, [[19, 5.5]], 'glazed')
     v(west, 106.4, 74.6, 97.65, [79], 'glazed')
     h(west, 97.65, 0.2, 106.7, [[27, 8], 39.3, 64.3, 89.3, 102.5], 'glazed')
     v(west, 22, 71.6, 78.65, [[77, 4]])
@@ -151,7 +169,7 @@ export function partitions(f: string, { west, east, global, next, path }: Builde
     ],
     finish,
   )
-  v(west, 107.1, 0.65, 43.95, [[9.8, 6], 40.5], 'glazed')
+  v(west, 107.1, 0.2, 43.95, [[9.8, 6], 40.5], 'glazed')
   const gaps: Opening[] = [8.65, 22, 34.8, 73.6, 89.65, 103]
   h(west, 53.25, 0.2, 106.78, gaps, finish)
   h(west, 97.55, 0.2, 106.78, gaps, 'glazed')

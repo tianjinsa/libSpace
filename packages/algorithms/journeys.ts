@@ -1,4 +1,4 @@
-import { byId, center, metres, storeyHeight, type Point, type Place } from '../spatial'
+import { byId, center, metres, publicEntrances, storeyHeight, type Point, type Place } from '../spatial'
 import {
   floorAt,
   levelOf,
@@ -32,7 +32,6 @@ export type Walker = Point & {
   height: number
   cabin?: LiftCode
 }
-const portals = ['ENT', 'EX01', 'EX02', 'EX03']
 const stairs = ['ST01', 'ST02', 'ST03']
 const len = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y)
 const depth = (p: Place) => (p.angle % 180 ? p.w : p.h)
@@ -56,8 +55,8 @@ export function journey(v: Visit, blocked: string[]): Journey | null {
   const seed = readerSeed(v.target)
   const ground = target.floor === 'F01'
   const preferred = target.rotation ? 1 : target.y > 135 ? 2 : 0
-  const gates = circuit(portals, (v.at + seed) % 4)
-  if (v.gate) gates.sort((a, b) => Number('F01-' + b === v.gate) - Number('F01-' + a === v.gate))
+  const gates = circuit(publicEntrances, (v.at + seed) % publicEntrances.length)
+  if (v.gate) gates.sort((a, b) => Number(b === v.gate) - Number(a === v.gate))
   const speed = 2.42 + (seed % 9) * 0.084
   const steps: Walk[] = []
   let time = v.at,
@@ -154,8 +153,8 @@ export function journey(v: Visit, blocked: string[]): Journey | null {
         continue
       const upper = ground ? null : route(target!.id, blocked, false, false, target!.floor + '-' + core)
       if (!ground && !upper) continue
-      for (const suffix of gates) {
-        const path = route(ground ? target!.id : 'F01-' + core, blocked, false, false, 'F01-' + suffix)
+      for (const gate of gates) {
+        const path = route(ground ? target!.id : 'F01-' + core, blocked, false, false, gate)
         if (!path || path.points.length < 2) continue
         const door = path.origin,
           lanes = door.capacity ?? 1

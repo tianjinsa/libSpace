@@ -207,12 +207,12 @@ export function useCatalogue() {
   function go(n: number) {
     stop()
     page.value = n
-    scrollTo(0)
     void load()
   }
   function compare(book: Book) {
     comparison.value = { title: book.title, previousPage: page.value, previousScroll: scrollTop() }
     selected.value = undefined
+    scrollTo(0)
     go(1)
   }
   function previous() {

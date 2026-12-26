@@ -67,6 +67,9 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
         text('ATRIUM', cx, cy + 1.8, 12, '#477d6c')
       }
       break
+    case 'door':
+      if (p.design === 'staff') text('员工门', cx + 4.6, cy + 4.1, 15, '#814f1b', true)
+      break
     case 'dock':
       text('卸货入口', cx + 1.6, cy, 18, '#fff', true)
       break
@@ -85,13 +88,7 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
         const caption = (w > 33 ? 'Z' + id.slice(-2) + '  ' : '') + name
         const mixed = p.design === 'study' || (p.design === 'stacks' && p.floor !== 'F01')
         const captionY =
-          mixed && p.rotation
-            ? n === 1
-              ? 24.8
-              : 87.25
-            : mixed
-              ? y + (n === 0 ? -0.45 : 1.25)
-              : y + 2.04
+          mixed && p.rotation ? (n === 1 ? 24.8 : 87.25) : mixed ? y + (n === 0 ? -1.6 : 1.25) : y + 2.04
         if (!(mixed && w < 23))
           text(
             caption,
@@ -105,8 +102,20 @@ export function mapLabels(p: Place, scene?: Pick<Scene, 'layer' | 'selected'>): 
       break
     case 'aisle':
       if (p.design === 'arc') break
-      if (p.design === 'landing') text('电梯厅', cx, cy, 14.6, '#60748b', true, 0, 'detail')
+      if (p.design === 'landing')
+        text(
+          name.endsWith('前室') ? '楼梯前室' : '电梯厅',
+          cx,
+          cy - (name.endsWith('前室') ? 0.55 : 0),
+          14.6,
+          '#60748b',
+          true,
+          0,
+          'detail',
+        )
       else if (p.design === 'side') text(name, cx, cy, 13, '#60748b', true, 90, 'detail')
+      else if (id.endsWith('-C18') && p.floor !== 'F01' && p.floor !== 'F08')
+        text(name, cx + 0.83, cy, 15.5, '#5b7389', true, 90)
       else if (h > w && h > 25)
         text(name, cx, p.floor === 'B01' && h > 90 ? 131 : cy, 18.4, '#5b7389', true, 90)
       else if (w > 45)

@@ -17,11 +17,14 @@ import {
   ChevronRight,
   BookMarked,
 } from 'lucide-vue-next'
-import Paginator from 'primevue/paginator'
+import PageBar from '../components/PageBar.vue'
+import ResultView from '../components/ResultView.vue'
+import { useListView } from '../components/resultView'
 import { useApp, nameOf } from '../store'
 import type { Book } from '../store'
 const Machine = defineAsyncComponent(() => import('./Machine.vue'))
 const machine = ref<Book>()
+const list = useListView('books')
 const Manager = defineAsyncComponent(() => import('./Manager.vue'))
 const a = useApp(),
   route = useRoute(),
@@ -103,7 +106,7 @@ function done() {
 }
 </script>
 <template>
-  <div class="content catalogue">
+  <div class="content paged catalogue">
     <div class="section-head">
       <div>
         <h1>{{ admin ? '馆藏管理' : '图书检索' }}</h1>
@@ -137,11 +140,13 @@ function done() {
         @update="update"
         @search="search"
         @clear="clearFilter"
-      />
+        ><ResultView v-model="list"
+      /></CatalogueSearch>
       <div v-else class="comparison-head panel">
         <Button text size="small" @click="previous"><ArrowLeft />返回检索结果</Button>
         <h2>《{{ comparison.title }}》</h2>
-        <span>符合当前条件的 {{ total }} 个版本</span>
+        <span class="grow">符合当前条件的 {{ total }} 个版本</span>
+        <ResultView v-model="list" />
       </div>
       <section aria-label="馆藏检索结果" class="catalogue-results">
         <div v-if="yearError" role="alert" class="note warn">{{ yearError }}</div>
@@ -169,7 +174,7 @@ function done() {
             </div>
           </template>
         </div>
-        <div v-else class="book-grid" :class="{ comparing: comparison }" :aria-busy="loading">
+        <div v-else class="book-grid" :class="{ 'book-list': list }" :aria-busy="loading">
           <article v-for="b in items" :key="b.id" class="book panel">
             <div class="book-info">
               <button class="book-face" @click="selected = b">
@@ -179,15 +184,15 @@ function done() {
                   >
                 </span>
                 <div class="metadata grow">
-                  <span class="book-title"
+                  <span class="book-title" :title="b.title"
                     ><BookMatch :text="b.title" :form="form" field="title"
                   /></span>
-                  <span class="author"
+                  <span class="author" :title="b.author + ' · ' + b.category"
                     ><BookMatch :text="b.author" :form="form" field="author" /> 著
                     <span class="sep">·</span
                     ><BookMatch :text="b.category" :form="form" field="category"
                   /></span>
-                  <small
+                  <small :title="b.publisher"
                     ><BookMatch :text="b.publisher" :form="form" field="publisher" /> ·
                     {{
                       b.publishedYear
@@ -261,14 +266,7 @@ function done() {
             </div>
           </article>
         </div>
-        <Paginator
-          v-if="total > 18 && !failed && !yearError"
-          :first="(page - 1) * 18"
-          :rows="18"
-          :total-records="total"
-          :page-link-size="3"
-          @page="go($event.page + 1)"
-        />
+        <PageBar v-if="!failed && !yearError" :page="page" :rows="18" :total="total" @update:page="go" />
       </section>
     </div>
   </div>
@@ -382,6 +380,7 @@ function done() {
 }
 .catalogue-body,
 .catalogue-results {
+  flex: 1;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -393,7 +392,7 @@ function done() {
 
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(326px, 100%), 1fr));
   gap: 16px;
 }
 .book {
@@ -578,68 +577,6 @@ function done() {
 .comparison-head span {
   color: var(--muted);
 }
-.comparing {
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-@container catalogue (min-width: 960px) {
-  .comparing .book {
-    display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(255px, 1fr) minmax(260px, 1fr);
-    align-items: center;
-    gap: 18px;
-    padding: 14px 20px;
-  }
-  .comparing .book-actions {
-    border: 0;
-    padding: 0;
-    justify-content: flex-end;
-    gap: 14px;
-  }
-  .comparing .book-info {
-    gap: 4px;
-    position: relative;
-  }
-  .comparing .cover {
-    width: 64px;
-    height: 93px;
-  }
-  .comparing .metadata {
-    gap: 2px;
-  }
-  .comparing .book-title {
-    display: none;
-  }
-  .comparing .availability {
-    padding-left: 81px;
-  }
-  .comparing .book-face {
-    position: relative;
-    padding-left: 81px;
-  }
-  .comparing .book-info {
-    min-height: 96px;
-    justify-content: center;
-  }
-  .comparing .cover {
-    position: absolute;
-    left: 0;
-    top: 0;
-  }
-  .comparing .excerpt {
-    padding-left: 81px;
-  }
-  .comparing .metadata {
-    flex: 1;
-  }
-  .comparing .status {
-    font-size: 0.84rem;
-    padding: 2px 6px;
-  }
-  .comparing .identifier {
-    overflow-wrap: anywhere;
-  }
-}
 .cover {
   width: 84px;
   height: 117px;
@@ -778,97 +715,161 @@ function done() {
   }
   .split .catalogue-results {
     grid-column: 2;
+    align-self: stretch;
   }
-  .split .book-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .split .book {
+}
+.catalogue-results {
+  container: matches / inline-size;
+}
+.metadata > span,
+.metadata > small,
+.excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.book-face {
+  width: 100%;
+}
+.metadata .book-title {
+  font-size: 1.08rem;
+}
+.book-info {
+  gap: 10px;
+}
+.book-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.book-list .book {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  border-radius: 0;
+  padding: 13px 16px;
+  gap: 8px;
+}
+.book-list .book + .book {
+  border-top: 1px solid var(--line);
+}
+.book-list .book:hover {
+  background: #f8faff;
+}
+.book-list .cover {
+  display: none;
+}
+.book-list .book-info,
+.book-list .metadata {
+  gap: 3px;
+}
+.book-list .book-actions {
+  border: 0;
+  padding: 0;
+}
+.book-list .stock {
+  padding: 5px 0;
+}
+.book-list .availability {
+  gap: 4px 10px;
+}
+.book-list .loan-count {
+  margin-left: 0;
+}
+.book-list .status {
+  padding: 2px 6px;
+  font-size: 0.86rem;
+}
+.book-list .identifier {
+  font-size: 0.84rem;
+}
+.book-list .versions {
+  padding: 3px 0;
+  gap: 2px;
+  font-size: 0.86rem;
+}
+@container matches (min-width: 570px) {
+  .book-list .book {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(256px, 24cqi, 304px);
+    grid-template-columns: minmax(0, 1fr) 246px;
     align-items: center;
-    padding: 18px 20px;
-    gap: 12px 22px;
+    gap: 6px 20px;
   }
-  .split .book-info {
-    grid-row: 1/3;
-    position: relative;
-    justify-content: center;
-    gap: 8px;
-    min-height: 118px;
-    padding-left: 96px;
+  .book-list .book-info {
+    grid-row: span 2;
   }
-  .split .book-face {
-    flex: none;
-  }
-  .split .cover {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 80px;
-    height: 114px;
-  }
-  .split .metadata {
-    gap: 3px;
-  }
-  .split .availability {
-    justify-content: flex-start;
-    gap: 8px 14px;
-  }
-  .split .loan-count {
-    margin: 0;
-  }
-  .split .stock {
+  .book-list .stock {
     align-self: end;
-    padding: 12px 0;
+    padding-block: 9px;
   }
-  .split .stock span {
-    flex-direction: column-reverse;
+  .book-list .book-actions {
+    align-self: start;
     gap: 4px;
   }
-  .split .stock b {
-    font-size: 1.13rem;
-  }
-  .split .book-actions {
-    align-self: start;
-    border: 0;
-    padding: 0;
-  }
-  .split .book-actions .row {
-    gap: 9px;
-  }
-  .split .book-actions .plain {
+  .book-list .book-actions .plain {
+    font-size: 0.87rem;
     padding-inline: 0;
   }
-  .split .book-actions .p-button {
+  .book-list .book-actions .p-button {
     padding-right: 0;
   }
 }
-@container catalogue (min-width: 960px) and (max-width: 1099px) {
-  .split .book {
-    padding: 16px;
-    column-gap: 14px;
+@container matches (min-width: 810px) {
+  .book-list .book {
+    grid-template-columns: minmax(0, 1fr) 231px 146px;
+    gap: 16px;
   }
-  .split .book-info {
-    padding-left: 81px;
+  .book-list .book-info {
+    grid-row: auto;
   }
-  .split .cover {
-    width: 70px;
-    height: 106px;
-    padding: 10px 6px 7px 11px;
+  .book-list .stock {
+    align-self: center;
+    padding-block: 12px;
   }
-  .split .cover strong {
-    font-size: 11px;
+  .book-list .stock span {
+    flex-direction: column-reverse;
   }
-  .split .versions {
-    font-size: 0.86rem;
-    gap: 3px;
+  .book-list .metadata {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 10px;
   }
-  .split .availability {
-    gap: 5px 8px;
+  .book-list .metadata .book-title {
+    width: 100%;
   }
-  .split .book-actions .plain {
-    font-size: 0.86rem;
+  .book-list .metadata .identifier {
+    width: 100%;
+  }
+  .book-list .book-actions {
+    flex-direction: column;
+    align-self: center;
+    align-items: flex-end;
+  }
+  .book-list .book-actions .row {
+    gap: 14px;
+  }
+}
+@container matches (max-width: 357px) {
+  .book {
+    padding-inline: 12px;
+  }
+  .availability {
+    column-gap: 5px;
+  }
+  .loan-count {
+    margin-left: 0;
+  }
+  .versions {
+    gap: 2px;
+    font-size: 0.85rem;
+  }
+  .book-list .book {
+    padding-inline: 10px;
+  }
+  .book-list .book-actions .plain {
+    font-size: 0.84rem;
   }
 }
 </style>

@@ -19,6 +19,9 @@ import {
   Library,
   Maximize,
   ShieldAlert,
+  CirclePause,
+  Wrench,
+  TriangleAlert,
   Expand,
   Shrink,
   PanelRightOpen,
@@ -26,6 +29,7 @@ import {
 } from 'lucide-vue-next'
 import {
   useApp,
+  effects,
   liftCode,
   liftPose,
   liftLoad,
@@ -38,6 +42,7 @@ import {
   visible,
   places,
   isFixture,
+  isRoomDoor,
   floorPlaces,
   nameOf,
   types,
@@ -46,15 +51,25 @@ import {
   ancestors,
   levels,
   tierCapacity,
-  formatTime,
 } from '../store'
 import type { Place, Book, Point } from '../store'
 import type { Scene, MapViewpoint } from './model'
-import { info, legend, layers } from './model'
+import { info, contents, legend, layers } from './model'
+import {
+  states,
+  taskMarks,
+  createSurfaceCache,
+  statusIndex,
+  mapMarks,
+  floorStatus,
+  statusText,
+  type Status,
+} from './status'
 import Plan from './Plan.vue'
 import Report from './Report.vue'
 import Shelf from './Shelf.vue'
 import InternalStack from './InternalStack.vue'
+import SlotTimeline from '../study/SlotTimeline.vue'
 import './map.css'
 const TaskCreate = defineAsyncComponent(() => import('../work/TaskCreate.vue'))
 const QuickBooking = defineAsyncComponent(() => import('../study/Study.vue'))
@@ -231,7 +246,7 @@ const results = computed(() => {
           (p) =>
             visible(p.id, a.internal) &&
             !isFixture(p) &&
-            p.kind !== 'door' &&
+            !isRoomDoor(p) &&
             (p.name + ' ' + p.id + ' ' + types[p.kind]).toLowerCase().includes(q),
         )
         .sort((p, q) => Number(q.kind === 'zone') - Number(p.kind === 'zone'))
@@ -269,11 +284,13 @@ const starts = computed(() => [
   ...objects.value
     .filter(
       (p) =>
-        (selected.value?.private && floor.value.id === 'F01'
-          ? p.kind === 'dock' || (p.kind === 'freight' && selected.value.kind === 'dock')
-          : ['stair', 'lift', 'exit', 'entrance'].includes(p.kind)) &&
+        (['stair', 'lift', 'exit', 'entrance'].includes(p.kind) ||
+          (a.internal &&
+            selected.value?.private &&
+            floor.value.id === 'F01' &&
+            (p.kind === 'dock' || (p.kind === 'freight' && selected.value.kind === 'dock')))) &&
         p.id !== selected.value?.id &&
-        !info(p, a.state, a.now).blocked &&
+        !effects(p.id, a.state).blocked &&
         !(a.state.emergency && p.kind === 'lift'),
     )
     .map((p) => ({ id: p.id, name: p.name })),
@@ -295,8 +312,7 @@ const seatsByZone = computed(() => {
     if (!zone) continue
     const v = (out[zone] ??= { free: 0, total: 0 })
     v.total++
-    const status = info(p, a.state, minuteNow.value)
-    if (!status.blocked && !status.slot) v.free++
+    if (!effects(p.id, a.state).blocked && !contents(p, a.state, minuteNow.value).slot) v.free++
   }
   return out
 })
@@ -306,8 +322,7 @@ const stats = computed(() => {
   return {
     total: list.length,
     free: list.filter((p) => {
-      const s = info(p, a.state, minuteNow.value)
-      return !s.blocked && !s.slot
+      return !effects(p.id, a.state).blocked && !contents(p, a.state, minuteNow.value).slot
     }).length,
     available: inventory.reduce((n, b) => n + b.available, 0),
     allocated: inventory.reduce((n, b) => n + b.allocated, 0),
@@ -322,7 +337,7 @@ const stats = computed(() => {
 })
 const item = computed(() => selected.value && info(selected.value, a.state, a.now))
 const children = computed(() =>
-  objects.value.filter((p) => p.parent === selected.value?.id && !isFixture(p) && p.kind !== 'door'),
+  objects.value.filter((p) => p.parent === selected.value?.id && !isFixture(p) && !isRoomDoor(p)),
 )
 // Repaint exactly at occupancy transitions, without rebuilding hundreds of shapes every second.
 const minuteNow = computed(() => {
@@ -335,6 +350,32 @@ const minuteNow = computed(() => {
     }
   return boundary || t - (t % 60000)
 })
+// Pinia replaces overview snapshots even when only a lift moved. A change to a
+// restriction should invalidate its overlay, not the furniture or label atlas.
+const restrictions = computed<{ key: string; index: ReturnType<typeof statusIndex> }>((prev) => {
+  const { closed, faults, emergency } = a.state
+  const key = JSON.stringify([closed, faults, emergency?.blocked])
+  return prev?.key === key ? prev : { key, index: statusIndex(a.state) }
+})
+const floorStates = computed(() =>
+  Object.fromEntries(allowed.value.map((f) => [f.id, floorStatus(f.id, restrictions.value.index)])),
+)
+const currentStatus = computed(() => floorStates.value[floor.value.id] ?? [])
+const statusIcon = (s: Status) =>
+  s === 'closed' ? CirclePause : s === 'maintenance' ? Wrench : TriangleAlert
+const surfaceCache = createSurfaceCache()
+const conditions = computed(() =>
+  mapMarks(floor.value.id, restrictions.value.index, a.internal, surfaceCache),
+)
+const taskPins = computed<{ key: string; pins: ReturnType<typeof taskMarks> }>((previous) => {
+  const jobs = a.state.jobs.filter((j) => j.target.startsWith(floor.value.id))
+  const key = JSON.stringify(jobs)
+  return previous?.key === key ? previous : { key, pins: taskMarks(floor.value.id, jobs) }
+})
+const marks = computed(() => {
+  if (!a.internal || layer.value !== '后勤任务' || escape.value) return conditions.value
+  return [...conditions.value, ...taskPins.value.pins]
+})
 const scene = computed<Scene>((previous) => {
   const id = floor.value.id
   const snapshot = a.state
@@ -346,16 +387,13 @@ const scene = computed<Scene>((previous) => {
     r.query.route,
     origin.value,
     escape.value,
-    minuteNow.value,
-    snapshot.closed,
-    snapshot.emergency,
-    snapshot.faults.filter((v) => v.target.startsWith(id) || v.target === 'ALL' || liftCode(v.target)),
+    routes.value.map((path) => path.points),
     snapshot.slots.filter((v) => v.target.startsWith(id) && v.starts <= a.now && v.ends > a.now),
     snapshot.shelves.filter((v) => v.shelf.startsWith(id)),
-    layer.value === '后勤任务' ? snapshot.jobs.filter((v) => v.target.startsWith(id)) : null,
   ])
-  if (previous?.signature === signature) return previous
+  if (previous?.signature === signature && previous.marks === marks.value) return previous
   return {
+    marks: marks.value,
     objects: objects.value,
     floor: id,
     layer: layer.value,
@@ -363,15 +401,19 @@ const scene = computed<Scene>((previous) => {
     selected: selected.value?.id ?? '',
     routes: routes.value,
     state: snapshot,
-    now: minuteNow.value,
+    now: a.now,
     escape: escape.value,
     signature,
   }
 })
 const legendItems = computed(() => {
   const entries = legend(layer.value, escape.value)
+  const present = new Set(marks.value.flatMap((m) => m.statuses))
+  if (!entries.length && !present.size) entries.push(['#178274', '正常开放'])
+  for (const s of present) entries.push([states[s].fill, states[s].text])
   if (selected.value) entries.unshift(['#4f46e5', '已选'])
-  return entries
+  const areas = new Set(marks.value.filter((m) => m.shape).map((m) => states[m.statuses[0]].text))
+  return entries.map(([color, label]) => ({ color, label, hatched: areas.has(label) }))
 })
 const zone = computed(
   () =>
@@ -551,7 +593,12 @@ async function closePlace() {
           <span>{{ floor.id }}</span>
           <div>
             <h2>{{ floor.name }}</h2>
-            <small>{{
+            <span v-if="currentStatus.length" class="current-condition">
+              <span v-for="s in currentStatus" :key="s" :style="{ '--condition': states[s].ink }"
+                ><component :is="statusIcon(s)" />{{ states[s].text }}</span
+              >
+            </span>
+            <small v-else>{{
               escape ? '疏散方向 · 禁用电梯' : active3d ? '单层立体视图' : '楼层平面图'
             }}</small>
           </div>
@@ -560,11 +607,18 @@ async function closePlace() {
           <button
             v-for="f in allowed"
             :key="f.id"
-            :title="f.name"
+            :title="[f.name, statusText(floorStates[f.id])].filter(Boolean).join(' · ')"
+            :aria-label="[f.id, statusText(floorStates[f.id])].filter(Boolean).join(' · ')"
+            :aria-current="f.id === floor.id ? 'location' : undefined"
             :class="{ active: f.id === floor.id }"
             @click="switchFloor(f.id)"
           >
             {{ f.id }}
+            <i
+              v-if="floorStates[f.id].length"
+              class="floor-flag"
+              :style="{ background: states[floorStates[f.id][0]].fill }"
+            ></i>
           </button>
         </div>
         <component
@@ -595,8 +649,9 @@ async function closePlace() {
           <button v-if="selected" title="聚焦目标" @click="focus"><LocateFixed /></button>
         </div>
         <div class="legend">
-          <span v-for="[color, label] in legendItems" :key="label"
-            ><i class="dot" :style="{ background: color }"></i>{{ label }}</span
+          <span v-for="{ color, label, hatched } in legendItems" :key="label"
+            ><i class="dot" :class="{ hatched }" :style="{ '--ink': color, backgroundColor: color }"></i
+            >{{ label }}</span
           >
         </div>
       </div>
@@ -677,8 +732,13 @@ async function closePlace() {
         >
           开放休息区，随到随坐，无需预约。
         </div>
+        <div v-if="selected.id === 'F01-Z90' || selected.design === 'staff'" class="note">
+          员工可从西馆 1 号电梯厅刷卡进入收货区。卸货车辆从北侧室外卸货口交接，读者请走公共出入口。
+        </div>
         <div v-if="selected.private && selected.kind === 'freight'" class="note stack">
-          <span>仅供收货和周转使用。一层从室外卸货口进入，直达地下入库缓冲区。</span>
+          <span
+            >仅供收货和周转使用。从室外卸货口直达地下入库缓冲区。员工可从西馆电梯厅经员工门进入。</span
+          >
           <Button
             size="small"
             outlined
@@ -694,7 +754,12 @@ async function closePlace() {
         <div v-if="lift && liftPosition" class="note">
           {{
             item.blocked || a.state.emergency
-              ? '停止服务 · ' + liftPosition.floor
+              ? (a.state.emergency ||
+                item.sources.some((v) => v.source === selected?.id && v.status !== 'limited')
+                  ? '停止服务'
+                  : '本层暂停停靠') +
+                ' · 轿厢 ' +
+                liftPosition.floor
               : '轿厢 ' +
                 liftPosition.floor +
                 ' · ' +
@@ -735,8 +800,27 @@ async function closePlace() {
           </template>
           <p v-if="a.role === 'admin'">暂停这部电梯将影响所有楼层。</p>
         </div>
-        <div v-if="item.faults.length" class="note warn">
-          {{ item.faults.map((f) => nameOf(f.target) + ' · ' + f.kind + '异常').join('，') }}
+        <div v-if="item.sources.length > 1 || item.faults.length" class="restriction-details">
+          <div
+            v-for="{ source, status } in item.sources.length > 1 ? item.sources : []"
+            :key="source + status"
+            :style="{ '--condition': states[status].ink }"
+          >
+            <component :is="statusIcon(status)" />
+            <span
+              >{{
+                source === selected.id
+                  ? '本对象'
+                  : source === 'ALL'
+                    ? '全馆'
+                    : source + ' ' + nameOf(source)
+              }}
+              · {{ states[status].text }}</span
+            >
+          </div>
+          <small v-if="item.faults.length">{{
+            item.faults.map((f) => nameOf(f.target) + ' · ' + f.kind + '异常').join('，')
+          }}</small>
         </div>
         <div class="actions">
           <Button
@@ -827,13 +911,12 @@ async function closePlace() {
             <span>{{ p.name }}</span><ChevronRight />
           </button>
         </div>
-        <template v-if="['room', 'seat'].includes(selected.kind)">
-          <h3>已预约时段</h3>
-          <small v-for="s in a.state.slots.filter((s) => s.target === selected?.id)" :key="s.starts"
-            >{{ formatTime(s.starts) }} – {{ formatTime(s.ends) }}</small
-          >
-          <small v-if="!a.state.slots.some((s) => s.target === selected?.id)">暂无有效预约</small>
-        </template>
+        <SlotTimeline
+          v-if="['room', 'seat'].includes(selected.kind)"
+          :key="selected.id"
+          :target="selected.id"
+          :closed="item.blocked"
+        />
         <button
           v-if="byId.get(selected.parent)"
           class="place-row"
@@ -846,6 +929,14 @@ async function closePlace() {
         <div class="between">
           <h2>楼层概览</h2>
           <span class="badge">{{ floor.id }}</span>
+        </div>
+        <div v-if="currentStatus.length" class="restriction-details">
+          <div v-for="s in currentStatus" :key="s" :style="{ '--condition': states[s].ink }">
+            <component :is="statusIcon(s)" />{{
+              restrictions.index.get('ALL')?.includes(s) ? '全馆' : floor.id + ' 整层'
+            }}
+            · {{ states[s].text }}
+          </div>
         </div>
         <div class="map-numbers">
           <div v-if="stats.total" class="metric">

@@ -23,7 +23,7 @@ import { useWork, stoppedByShift } from './data'
 import type { Job } from './data'
 import Report from '../map/Report.vue'
 import Photos from './Photos.vue'
-import Paginator from 'primevue/paginator'
+import PageBar from '../components/PageBar.vue'
 import TaskCreate from './TaskCreate.vue'
 const a = useApp(),
   r = useRoute(),
@@ -194,9 +194,6 @@ async function assign(t: Job, cancel = false) {
   )
     hide()
 }
-function scrollToTop() {
-  document.querySelector('.page')?.scrollTo(0, 0)
-}
 watch(
   () => info.value.total,
   (n) => {
@@ -244,7 +241,7 @@ watch(
 )
 </script>
 <template>
-  <section class="content jobs" :class="{ narrow: !admin }">
+  <section class="content jobs paged" :class="{ narrow: !admin }">
     <div class="section-head">
       <div>
         <h1>{{ admin ? '后勤任务' : '我的任务' }}</h1>
@@ -369,19 +366,7 @@ watch(
         </div>
       </article>
     </div>
-    <Paginator
-      v-if="info.total > 24"
-      :rows="24"
-      :first="(page - 1) * 24"
-      :total-records="info.total"
-      :page-link-size="3"
-      @page="
-        (e) => {
-          page = e.page + 1
-          scrollToTop()
-        }
-      "
-    />
+    <PageBar v-model:page="page" :rows="24" :total="info.total" />
   </section>
   <TaskCreate
     v-if="showCreate && admin"

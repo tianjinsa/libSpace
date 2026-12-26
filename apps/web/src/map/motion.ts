@@ -7,6 +7,8 @@ import {
   landingPose,
   routeBlocks,
   effects,
+  directlyClosed,
+  sameLift,
   type LiftCode,
 } from '../store'
 import type { Scene } from './model'
@@ -84,7 +86,14 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     const state = app.state
     const cars = liftCodes.map((code) => {
       const lift = state.lifts[code]
-      const disabled = sc.escape || !!state.emergency || effects(sc.floor + '-' + code, state).blocked
+      // A closed floor is not a failed lift. Keep showing the car that
+      // serves the other landings, without opening its door on this floor.
+      const id = sc.floor + '-' + code
+      const disabled =
+        sc.escape ||
+        !!state.emergency ||
+        directlyClosed(id, state.closed) ||
+        state.faults.some((f) => f.blocking && sameLift(id, f.target))
       const pose = liftPose(lift, now)
       const direction = pose.phase === '上行' ? ' ↑' : pose.phase === '下行' ? ' ↓' : ''
       return {
@@ -92,7 +101,7 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
         code,
         people: liftLoad(lift, now),
         disabled,
-        ...landingPose(pose, sc.floor, disabled),
+        ...landingPose(pose, sc.floor, disabled || effects(id, state).blocked),
         direction,
         label: disabled ? '停用' : pose.floor + direction,
       }
