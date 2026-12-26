@@ -5,10 +5,7 @@ import {
   day,
   libraryDay,
   bookingBounds,
-  liftCodes,
   readerSeed,
-  type Ride,
-  type LiftCode,
 } from '../../../packages/shared'
 import { floorPlaces, resources, byId, publicEntrances } from '../../../packages/spatial'
 import { effects, conflict } from '../../../packages/algorithms'
@@ -135,12 +132,10 @@ async function plan(ctx: Context, current: Current[], state: State, random: () =
     change(ctx, 'study')
   }
 }
-const gateFor: Record<LiftCode, string> = { EL01: 'F01-EX01', EL02: 'F01-EX03', EL03: 'F01-ENT' }
 export async function admitReaders(ctx: Context, random: () => number) {
   const { w, c, now } = ctx,
     s = w.simulation
-  const newCars = liftCodes.filter((code) => w.lifts[code].trip?.start === now + 200)
-  if (!s.running || w.emergency || ((s.nextArrival ?? 0) > now && !newCars.length)) return
+  if (!s.running || w.emergency || (s.nextArrival ?? 0) > now) return
   const current = await rows<Current>(
     c,
     `SELECT b.id,b.userId,b.target,b.starts,b.ends,b.checked,b.created,u.bot
@@ -189,15 +184,11 @@ export async function admitReaders(ctx: Context, random: () => number) {
   const sent = new Set<string>(),
     exits: string[] = []
   const limit = Math.max(0, 175 - committedLoad(now))
-  const send = (b: Current, out = false, offset = 0, ride?: Ride) => {
+  const send = (b: Current, out = false, offset = 0) => {
     if (sent.has(b.id)) return false
-    const gate =
-      ride && gates.includes(gateFor[ride.code])
-        ? gateFor[ride.code]
-        : gates[readerSeed(b.id) % gates.length]
+    const gate = gates[readerSeed(b.id) % gates.length]
     if (
       !visit(ctx, b.target, out ? 'out' : 'in', offset, undefined, {
-        ride,
         gate,
         booking: out ? undefined : b.id,
         earliest: out ? undefined : b.starts + 200,
@@ -208,59 +199,16 @@ export async function admitReaders(ctx: Context, random: () => number) {
     if (out) exits.push(b.id)
     return true
   }
-  // Allocate real seats in a specific trip. Outbound readers use the same
-  // dispatch at the upper landing. Hold the doors until the last rider boards.
-  if (s.movement !== false)
-    for (const code of newCars) {
-      const car = w.lifts[code],
-        trip = car.trip!
-      const down = trip.to === 'F01',
-        floor = down ? car.floor : trip.to
-      if (
-        !publicFloors.includes(floor) ||
-        (!down && car.floor !== 'F01') ||
-        !open(car.floor + '-' + code)
-      )
-        continue
-      const group = (down ? leaving : waiting).filter(
-        (b) => b.target.startsWith(floor) && !sent.has(b.id),
-      )
-      const start = now + (down ? 25800 : 13400),
-        end = start + trip.end - trip.start
-      const ride = (): Ride => ({ code, start, end, slot: car.people })
-      for (const b of group) {
-        if (car.people >= 12 || sent.size >= limit) break
-        if (send(b, down, down ? 0 : car.people * 255, ride())) car.people++
-      }
-      // Readers without a study booking enter through a turnstile, browse the
-      // stacks after their lift ride and return to the street by the stairs.
-      if (!down && !car.people && limit > sent.size) {
-        const shelves = bookStops.get(floor)!.filter(open)
-        for (let i = 0; i < Math.min(3, shelves.length, limit - sent.size); i++) {
-          const target = shelves[Math.floor(random() * shelves.length)]
-          if (
-            visit(ctx, target, 'visit', i * 370, undefined, {
-              ride: ride(),
-              gate: gates.includes(gateFor[code]) ? gateFor[code] : gates[0],
-            })
-          )
-            car.people++
-        }
-      }
-      if (car.people) Object.assign(trip, { start, end })
-    }
-  if ((s.nextArrival ?? 0) <= now) {
-    const interval = Math.round(Math.max(1600, 3200 / Math.sqrt(s.speed)))
-    s.nextArrival = now + interval
-    for (const b of leaving) {
-      if (exits.length >= 12) break
-      send(b, true)
-    }
-    let n = 0
-    for (const b of waiting) {
-      if (sent.size >= limit || n >= 3 + s.speed) break
-      if (send(b, false, Math.floor(random() * (interval - 100)))) n++
-    }
+  const interval = Math.round(Math.max(1600, 3200 / Math.sqrt(s.speed)))
+  s.nextArrival = now + interval
+  for (const b of leaving) {
+    if (exits.length >= 12) break
+    send(b, true)
+  }
+  let n = 0
+  for (const b of waiting) {
+    if (sent.size >= limit || n >= 3 + s.speed) break
+    if (send(b, false, Math.floor(random() * (interval - 100)))) n++
   }
   if (exits.length) {
     await exec(

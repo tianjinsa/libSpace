@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import PageBar from '../components/PageBar.vue'
 import { Search, ChevronRight } from 'lucide-vue-next'
 import { useApp } from '../store'
@@ -10,38 +12,17 @@ type Stack = {
   count: number
   items: { id: string; title: string; qty: number; available: number }[]
 }
-const data = ref<Stack>(),
-  q = ref(''),
-  page = ref(1),
-  loading = ref(false)
-let request = 0
-watch([q], () => (page.value = 1))
-watch(
-  [() => props.id, q, page, () => a.stamp('books')],
-  (_, __, cleanup) => {
-    const seq = ++request
-    const timer = window.setTimeout(
-      async () => {
-        loading.value = true
-        try {
-          const params = new URLSearchParams({ id: props.id, q: q.value, page: String(page.value) })
-          const next = await a.api<Stack>('storage?' + params)
-          if (seq !== request) return
-          const last = Math.max(1, Math.ceil(next.total / 12))
-          if (page.value > last) page.value = last
-          else data.value = next
-        } catch (e) {
-          a.error(e)
-        } finally {
-          if (seq === request) loading.value = false
-        }
-      },
-      q.value ? 180 : 0,
-    )
-    cleanup(() => window.clearTimeout(timer))
-  },
-  { immediate: true },
+const q = ref(''),
+  page = ref(1)
+watch([() => props.id, q], () => (page.value = 1))
+const { data, failed, load } = useQuery<Stack>(
+  () => 'storage?' + new URLSearchParams({ id: props.id, q: q.value, page: String(page.value) }),
+  () => a.stamp('books'),
+  160,
 )
+watch(data, (next) => {
+  if (next) page.value = Math.min(page.value, Math.max(1, Math.ceil(next.total / 12)))
+})
 </script>
 <template>
   <div class="stack gap10 internal-stack">
@@ -67,7 +48,7 @@ watch(
       </RouterLink>
       <PageBar v-model:page="page" :total="data.total" :rows="12" />
     </template>
-    <small v-if="loading && !data">正在读取库存…</small>
+    <RequestState v-else label="书库库存" :failed="failed" @retry="load" />
   </div>
 </template>
 <style scoped>

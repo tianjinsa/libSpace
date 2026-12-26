@@ -1,0 +1,278 @@
+// Deterministic browser regressions. All API responses are local fixtures,
+// including login, and this check never submits a change to a running library.
+import { strict as assert } from 'node:assert'
+import { chromium } from '@playwright/test'
+const root = process.env.APP_URL || 'http://127.0.0.1:5173'
+assert.ok(['localhost', '127.0.0.1'].includes(new URL(root).hostname))
+const browser = await chromium.launch({
+  channel: process.env.BROWSER,
+  executablePath: process.env.PLAYWRIGHT_EXECUTABLE,
+  args: ['--enable-unsafe-swiftshader'],
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 850 } })
+  page.setDefaultTimeout(9000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const now = Date.parse('2026-12-26T22:35:00+08:00')
+  await page.clock.setFixedTime(now)
+  await page.routeWebSocket('**/ws', () => {})
+  const sample = {
+    id: 'A1',
+    title: '导航示例',
+    author: '测试作者',
+    category: '历史',
+    isbn: 'demo',
+    publisher: '示例',
+    summary: '',
+    shelf: 'F05-BK007',
+    tier: 1,
+    span: 1,
+    allocated: 7,
+    available: 5,
+    total: 7,
+    borrowed: 2,
+    loanCount: 11,
+    storage: 0,
+    editions: 1,
+  }
+  const lifts = Object.fromEntries(
+    ['EL01', 'EL02', 'EL03'].map((code) => [
+      code,
+      { floor: 'F01', people: 0, direction: '停靠', door: '关' },
+    ]),
+  )
+  const overview = {
+    revision: 1,
+    notices: [],
+    faults: [],
+    closed: [],
+    utilities: {},
+    emergency: null,
+    jobs: [],
+    lifts,
+    traffic: { running: false, enabled: false, at: now, visits: [], cursor: 1 },
+    slots: [
+      { target: 'F06-T001-S01', starts: now - 60000, ends: now + 3600000, checked: now, people: 1 },
+    ],
+    shelves: [{ shelf: sample.shelf, available: 5, allocated: 7, tiers: [5, 0, 0, 0, 0, 0] }],
+  }
+  const work = {
+    id: 'example',
+    kind: '保洁',
+    target: sample.shelf,
+    detail: '清理书架',
+    report: '已清洁',
+    assignee: 'worker',
+    status: '已完成',
+    priority: 2,
+    weight: 1,
+    planned: 1,
+    actual: 1,
+    version: 2,
+    due: now + 3600000,
+    created: now - 3600000,
+    changed: now,
+    completedAt: now,
+  }
+  let borrowed = 0
+  const writes = []
+  await page.route('**/api/**', (r) => {
+    const req = r.request(),
+      url = new URL(req.url()),
+      key = url.pathname.slice(5)
+    const send = (json) => r.fulfill({ json })
+    if (key === 'login') {
+      const role = req.postDataJSON().id
+      return send({
+        user: { id: role, name: '测试', role, skills: '', duty: '工作中', bot: 0 },
+        token: 'test-only',
+      })
+    }
+    if (key === 'borrow') {
+      borrowed++
+      return send({})
+    }
+    if (req.method() !== 'GET') writes.push(key)
+    if (key === 'overview') return send(overview)
+    if (key === 'students') return send({ students: [], missed: [] })
+    if (key === 'books') return send({ items: [sample], total: 1, facets: [] })
+    if (key === 'me')
+      return send({ stats: { banUntil: 0 }, bookings: [], loans: [], issues: [], holds: [] })
+    if (key === 'details') return send({ photos: [], shipments: [], history: [] })
+    if (key === 'tasks') {
+      const q = url.searchParams
+      const done = q.get('state') === '已完成',
+        human = q.get('source') === 'human'
+      const total = human || !done ? 1 : 96
+      const offset = (Number(q.get('page') || 1) - 1) * 48
+      const tasks = Array.from({ length: Math.min(48, total) }, (_, i) => ({
+        ...work,
+        id: 't' + (offset + i),
+        status: done ? '已完成' : '待接收',
+        simulated: human ? 0 : 1,
+      }))
+      return send({
+        tasks,
+        total,
+        waiting: 1,
+        transfers: 0,
+        workers: [{ id: 'worker', name: '测试馆员', skills: '保洁', bot: 0 }],
+        claims: [],
+        stocks: [],
+      })
+    }
+    errors.push('意外请求 ' + key)
+    return r.fulfill({ status: 404, json: {} })
+  })
+  // A gate is released explicitly so slow machines exercise the same order.
+  const delay = async (path, match = () => true) => {
+    const release = Promise.withResolvers()
+    const mask = '**/api/' + path + '**'
+    const handler = async (r) => {
+      if (!match(new URL(r.request().url()).searchParams)) return r.fallback()
+      await release.promise
+      await r.fallback()
+    }
+    await page.route(mask, handler)
+    return {
+      async unblock() {
+        release.resolve()
+        await page.unroute(mask, handler)
+      },
+    }
+  }
+  const button = (name, scope = page) => scope.getByRole('button', { name, exact: true }).first()
+  const choose = async (name, value) => {
+    await page.getByRole('combobox', { name, exact: true }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  const login = async (role, path) => {
+    await page.goto(root + '/' + role + '/' + path)
+    await page.getByPlaceholder('输入账号').fill(role)
+    await page.getByPlaceholder('输入密码').fill('test-only')
+    await button('登录').click()
+    await page.locator('.page').waitFor()
+  }
+  // A failed query must not become the legitimate empty response on retry.
+  const students = await delay('students')
+  await login('admin', 'students')
+  await page.getByText('正在加载预约行为…').waitFor()
+  assert.equal(await page.getByText('暂无数据').count(), 0)
+  await students.unblock()
+  await page.locator('.p-datatable').waitFor()
+  const failure = (r) => r.fulfill({ status: 503, json: { message: '测试失败' } })
+  await page.route('**/api/students**', failure)
+  await page.reload()
+  await button('重新加载').waitFor()
+  assert.equal(await page.locator('.p-datatable').count(), 0)
+  await page.unroute('**/api/students**', failure)
+  await button('重新加载').click()
+  await page.locator('.p-datatable').waitFor()
+
+  const rows = page.locator('.history-list tbody tr')
+  await page.goto(root + '/admin/tasks')
+  await page.locator('.task-card').waitFor()
+  const completed = await delay('tasks?', (q) => q.get('state') === '已完成')
+  await button('已完成', page.locator('.tabs')).click()
+  await page.getByText('正在加载任务列表…').waitFor()
+  assert.equal(await page.locator('.task-card').count(), 0)
+  await completed.unblock()
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 48)
+  const viewport = page.locator('.page')
+  const scroll = () => viewport.evaluate((e) => e.scrollTop)
+  await viewport.evaluate((e) => (e.scrollTop = 1000))
+  const pageButton = await button('下一页').boundingBox()
+  await page.mouse.click(pageButton.x + pageButton.width / 2, pageButton.y + pageButton.height / 2)
+  await rows.first().waitFor()
+  assert.equal(await scroll(), 1000)
+  await button('查看详情', rows.nth(19)).click()
+  const location = await scroll()
+  const modal = page.locator('.work-dialog')
+  await modal.getByText('任务编号 t67').waitFor()
+  await button('位置与路线', modal).click()
+  await button('返回任务').waitFor()
+  await page.goBack()
+  await modal.getByText('任务编号 t67').waitFor()
+  assert.equal(await scroll(), location)
+  assert.equal(await page.locator('.p-paginator-page[aria-current="page"]').innerText(), '2')
+  await page.keyboard.press('Escape')
+  await modal.waitFor({ state: 'hidden' })
+  const late = await delay('tasks?', (q) => q.get('source') === 'sim')
+  const requested = page.waitForRequest((r) => r.url().includes('source=sim'))
+  await choose('任务来源', '仿真业务')
+  await requested
+  await choose('任务来源', '人工业务')
+  await rows.first().waitFor()
+  const response = page.waitForResponse((r) => r.url().includes('source=sim'))
+  await late.unblock()
+  await (await response).finished()
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  assert.equal(await rows.count(), 1)
+  assert.match(await rows.first().innerText(), /人工/)
+  await button('查看详情', rows.first()).click()
+  const locations = await delay('overview?', (q) => q.get('topics')?.includes('study'))
+  const tiers = await delay('books?', (q) => q.has('shelf'))
+  await button('位置与路线', modal).click()
+  await page.getByText('正在加载楼层与实时状态…').waitFor()
+  assert.equal(await page.locator('.shelf-numbers').count(), 0)
+  await locations.unblock()
+  await page.getByText('正在加载书架分层…').waitFor()
+  assert.equal(await page.locator('.shelf-elevation').count(), 0)
+  await tiers.unblock()
+  await page.locator('.shelf-elevation').getByText('5 / 7 / 12').waitFor()
+  await button('返回任务').click()
+  await modal.waitFor()
+  assert.match(await page.locator('.job-search').innerText(), /人工业务/)
+  assert.equal(await page.locator('.tabs .active').innerText(), '已完成')
+  await page.keyboard.press('Escape')
+  await button('新建任务').click()
+  await page.getByPlaceholder('说明处理范围、要求与注意事项').fill('无位置时禁止创建')
+  assert.equal(await button('创建任务').isEnabled(), false)
+
+  const map = await delay('overview?', (q) => q.get('topics')?.includes('study'))
+  await page.goto(root + '/admin/map?floor=F06')
+  await page.getByText('正在加载楼层与实时状态…').waitFor()
+  assert.equal(await page.locator('.map-numbers').count(), 0)
+  await map.unblock()
+  assert.match(await page.locator('.map-numbers').first().innerText(), /487\s*\/\s*488/)
+
+  const seats = await delay('overview?', (q) => q.get('topics')?.includes('study'))
+  await login('student', 'study')
+  await page.getByText('正在加载预约时段…').waitFor()
+  assert.equal(await page.locator('.study-summary').count(), 0)
+  await seats.unblock()
+  const count = page.locator('.study-summary h2')
+  const before = await count.innerText()
+  assert.match(before, /1840 个匹配座位/)
+  const time = page.getByRole('combobox', { name: '开始时间', exact: true })
+  assert.equal(await time.innerText(), '22:45')
+  await button('选择预约').click()
+  await page.locator('.times button').filter({ hasText: '23:45' }).click()
+  await page.locator('.chosen-time').filter({ hasText: '23:45' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.chosen-time').waitFor({ state: 'hidden' })
+  assert.equal(await time.innerText(), '22:45')
+  assert.equal(await count.innerText(), before)
+  await page.goto(root + '/student/books')
+  await page.locator('.book-face').first().click()
+  await button('模拟扫码借阅').click()
+  await button('确认借阅').waitFor()
+  assert.equal(borrowed, 0)
+  await button('取消', page.locator('.p-dialog:visible').last()).click()
+  await button('确认借阅').waitFor({ state: 'hidden' })
+  assert.equal(borrowed, 0)
+  await button('模拟扫码借阅').click()
+  const loan = page.waitForResponse((r) => r.url().endsWith('/api/borrow'))
+  await button('确认借阅').click()
+  await loan
+  assert.equal(borrowed, 1)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(errors, [])
+  console.log('异步加载、失败重试、乱序筛选、任务返回、预约草稿和借阅确认检查通过')
+} finally {
+  await browser.close()
+}

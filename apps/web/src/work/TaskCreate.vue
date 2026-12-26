@@ -2,14 +2,15 @@
 import { ref, reactive, watch } from 'vue'
 import DatePicker from 'primevue/datepicker'
 import { useApp, floors, places, isFixture, taskKinds, skillFor } from '../store'
+import RequestState from '../components/RequestState.vue'
 import { useWork } from './data'
 const props = defineProps<{ target?: string }>()
 const emit = defineEmits<{ created: []; close: [] }>()
 const a = useApp()
-const { info } = useWork(undefined, 'team')
+const { info, loading, failed, load } = useWork(undefined, 'team')
 const categories = taskKinds.filter((k) => !['上架', '取书', '迁移', '补货', '图书修复'].includes(k))
 const create = reactive({
-  target: props.target || 'F01-SV001',
+  target: props.target || '',
   kind: '巡检',
   detail: '',
   planned: 1,
@@ -33,6 +34,10 @@ watch(
   () => (create.assignee = undefined),
 )
 async function submitNew() {
+  if (!options.some((p) => p.id === create.target) || !create.detail.trim()) {
+    a.say('请选择关联位置并填写执行要求', true)
+    return
+  }
   if (
     await a.act(
       'task',
@@ -49,8 +54,12 @@ async function submitNew() {
   <Dialog :visible="true" @update:visible="emit('close')" header="新建后勤任务" modal>
     <form class="form" @submit.prevent="submitNew">
       <label
-        >关联位置<Select
+        >关联位置（必选）<Select
           v-model="create.target"
+          placeholder="搜索并选择实际执行位置"
+          aria-label="关联位置"
+          aria-required="true"
+          show-clear
           :options="options"
           filter
           option-label="label"
@@ -107,7 +116,8 @@ async function submitNew() {
           show-button-bar
           placeholder="默认 24 小时，紧急任务 2 小时"
       /></label>
-      <label
+      <RequestState v-if="loading || failed" label="可选负责人" :failed="failed" @retry="load" />
+      <label v-else
         >负责人<Select
           v-model="create.assignee"
           :options="workersFor(create.kind)"
@@ -116,7 +126,9 @@ async function submitNew() {
           show-clear
           placeholder="按能力、状态与负载自动分配"
       /></label>
-      <Button type="submit" :loading="a.pending">创建任务</Button>
+      <Button type="submit" :disabled="!create.target || !create.detail.trim()" :loading="a.pending"
+        >创建任务</Button
+      >
     </form>
   </Dialog>
 </template>

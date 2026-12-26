@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive } from 'vue'
+import { useQuery } from '../components/useQuery'
+import RequestState from '../components/RequestState.vue'
 import { useApp, publicShelves, nameOf, shelfCategory } from '../store'
 import type { Book } from '../store'
 
@@ -32,8 +34,15 @@ type Copy = {
   reservedFor: string | null
   shelvingTask: string | null
 }
-const copies = ref<Copy[]>([]),
-  confirm = ref<Copy>()
+const confirm = ref<Copy>()
+const {
+  data: copies,
+  failed,
+  load,
+} = useQuery<Copy[]>(
+  () => (props.book && tab.value === '副本盘点' ? 'copies?id=' + encodeURIComponent(props.book.id) : ''),
+  () => a.stamp('books'),
+)
 async function save() {
   const b = props.book
   const path = !b
@@ -72,14 +81,6 @@ async function manage(copy: Copy, operation: string) {
   if (await a.act('copy', { id: copy.id, operation }, operation === '维修' ? '已送修' : '已注销副本'))
     emit('close')
 }
-onMounted(async () => {
-  if (props.book)
-    try {
-      copies.value = await a.api<Copy[]>('copies?id=' + props.book.id)
-    } catch (e) {
-      a.error(e)
-    }
-})
 </script>
 <template>
   <Dialog :visible="true" modal :header="book ? book.title : '新书入库'" @update:visible="emit('close')">
@@ -169,7 +170,9 @@ onMounted(async () => {
           </div>
         </template>
         <template v-else-if="tab === '副本盘点'">
-          <div class="stack gap10" style="max-height: 46dvh; overflow: auto">
+          <RequestState v-if="!copies" label="图书副本" :failed="failed" @retry="load" />
+          <p v-else-if="!copies.length" class="muted">暂无副本记录</p>
+          <div v-else class="stack gap10" style="max-height: 46dvh; overflow: auto">
             <div v-for="cp in copies" :key="cp.id" class="between list-row">
               <div class="grow">
                 <div class="code">{{ cp.id }}</div>

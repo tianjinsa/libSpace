@@ -69,4 +69,12 @@ for (const [name, component] of Object.entries({
   Tag,
 }))
   app.component(name, component)
-app.mount('#app')
+// A cold deep link must resolve its lazy route and role before login.
+// Otherwise the default student session can briefly replace the requested page.
+void router.isReady().then(
+  () => app.mount('#app'),
+  () => {
+    const el = document.querySelector('#app [role="status"]')
+    if (el) el.textContent = '页面加载失败，请检查网络后刷新。'
+  },
+)

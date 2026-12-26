@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import { useRoute, useRouter } from 'vue-router'
 import { CalendarCheck, ScanLine, MapPin, NotebookTabs } from 'lucide-vue-next'
 import { bookingStatus, useApp, formatTime, minute } from '../store'
@@ -10,8 +12,11 @@ import Scanner from './Scanner.vue'
 const a = useApp(),
   r = useRoute(),
   router = useRouter(),
-  data = ref<Personal>(),
   scan = ref('')
+const { data, failed, load } = useQuery<Personal>(
+  () => 'me',
+  () => a.stamp('study', 'books', 'issues', 'staff'),
+)
 const tabs = ['预约', '借阅', '内部取书', '问题上报']
 const tab = computed(() => (tabs.includes(String(r.query.tab)) ? String(r.query.tab) : tabs[0]))
 const active = (b: Booking) => ['已预约', '已签到'].includes(b.status)
@@ -27,14 +32,6 @@ const hasItems = computed(
     [data.value.bookings, data.value.loans, data.value.holds, data.value.issues][tabs.indexOf(tab.value)]
       .length,
 )
-async function load() {
-  try {
-    data.value = await a.api<Personal>('me')
-  } catch (e) {
-    a.error(e)
-  }
-}
-watch(() => a.stamp('study', 'books', 'issues', 'staff'), load, { immediate: true })
 </script>
 <template>
   <section class="content narrow">
@@ -84,7 +81,8 @@ watch(() => a.stamp('study', 'books', 'issues', 'staff'), load, { immediate: tru
         {{ t }}
       </button>
     </div>
-    <template v-if="data">
+    <RequestState v-if="!data" label="个人记录" :failed="failed" @retry="load" />
+    <template v-else>
       <div v-if="!hasItems" class="empty"><NotebookTabs />暂无{{ tab }}记录</div>
       <template v-else-if="tab === '预约'">
         <article v-for="b in data.bookings" :key="b.id" class="panel">

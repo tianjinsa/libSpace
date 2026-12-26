@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, nextTick, type Ref } from 'vue'
+import { useQuery } from '../components/useQuery'
+import RequestState from '../components/RequestState.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { midnight, clockText, dayLabel, durations, quarters, rangeLabel } from './timing'
 import DayBar from './DayBar.vue'
@@ -60,8 +62,9 @@ const page = computed({
 })
 // The draft lives only in this history entry. Back (including a phone's
 // system gesture) restores the time selection without exposing it in a URL.
-const draft = !props.quick && history.state?.studyDraft
-if (draft && draft.owner === a.user?.id && draft.role === a.role) {
+const saved = !props.quick && history.state?.studyDraft
+const draft = saved && saved.owner === a.user?.id && saved.role === a.role ? saved : undefined
+if (draft) {
   room.value = draft.room
   floor.value = draft.floor
   zone.value = draft.zone
@@ -88,6 +91,9 @@ function locate(id: string) {
     start: start.value,
     duration: duration.value,
     selected: selected.value?.id,
+    dialog: selected.value
+      ? { start: choice.value, duration: lengthChoice.value, people: party.value }
+      : undefined,
     scroll: document.querySelector('.page')?.scrollTop ?? 0,
   }
   history.replaceState({ ...history.state, studyDraft }, '')
@@ -115,16 +121,37 @@ const start = ref(bounds.value.first),
   duration = ref(60),
   selected = ref<Place | undefined>(initial && resources.includes(initial) ? initial : undefined),
   report = ref('')
-if (draft && draft.owner === a.user?.id && draft.role === a.role) {
+if (draft) {
   selected.value = byId.get(draft.selected)
   start.value = draft.start
   duration.value = draft.duration
-  onMounted(() => {
-    document.querySelector('.page')?.scrollTo(0, draft.scroll)
-    history.replaceState({ ...history.state, studyDraft: null }, '')
-  })
 }
-const me = ref<Personal>()
+// An unsubmitted reservation has its own calendar, length and group size.
+// Opening the map preserves both sets of values on this history entry.
+const choice = ref<number>(draft?.dialog?.start ?? start.value)
+const lengthChoice = ref<number>(draft?.dialog?.duration ?? duration.value)
+const party = ref<number>(draft?.dialog?.people ?? people.value)
+const {
+  data: me,
+  failed,
+  load,
+} = useQuery<Personal>(
+  () => (isStudent.value ? 'me' : ''),
+  () => a.stamp('study'),
+)
+const verified = computed(() => !isStudent.value || !!me.value)
+if (draft) {
+  watch(
+    verified,
+    async (ready) => {
+      if (!ready) return
+      await nextTick()
+      document.querySelector('.page')?.scrollTo(0, draft.scroll)
+      history.replaceState({ ...history.state, studyDraft: null }, '')
+    },
+    { immediate: true },
+  )
+}
 const mine = computed(
   () => me.value?.bookings.filter((b) => ['已预约', '已签到'].includes(b.status)) ?? [],
 )
@@ -134,13 +161,17 @@ const dates = computed(() =>
     return { value, label: dayLabel(value, today.value), disabled: value + day <= bounds.value.first }
   }),
 )
-const date = computed({
-  get: () => midnight(start.value),
-  set: (value: number) => {
-    const time = value + start.value - midnight(start.value)
-    start.value = Math.max(bounds.value.first, Math.min(bounds.value.last, time))
-  },
-})
+function selectedDate(time: Ref<number>) {
+  return computed({
+    get: () => midnight(time.value),
+    set: (value: number) => {
+      const next = value + time.value - midnight(time.value)
+      time.value = Math.max(bounds.value.first, Math.min(bounds.value.last, next))
+    },
+  })
+}
+const date = selectedDate(start)
+const choiceDate = selectedDate(choice)
 const starts = computed(() =>
   quarters(date.value)
     .filter((t) => t >= bounds.value.first && t <= bounds.value.last)
@@ -150,6 +181,11 @@ watch(bounds, (v) => {
   if (!selected.value && start.value < v.first) start.value = v.first
 })
 watch(selected, (v) => {
+  if (v) {
+    choice.value = start.value
+    lengthChoice.value = duration.value
+    party.value = people.value
+  }
   if (!v && props.quick) emit('close')
   if (!v && start.value < bounds.value.first) start.value = bounds.value.first
 })
@@ -161,6 +197,10 @@ const currentTime = computed(() => {
   return boundary
 })
 const times = computed(() => ({ from: start.value, to: start.value + duration.value * minute }))
+const selection = computed(() => ({
+  from: choice.value,
+  to: choice.value + lengthChoice.value * minute,
+}))
 const levels = computed(() => [
   { label: '全部楼层', id: '' },
   ...floors
@@ -177,10 +217,10 @@ const areas = computed(() => [
     ),
   ].map((id) => ({ label: id + ' ' + nameOf(id), id })),
 ])
-function describe(p: Place) {
+function describe(p: Place, range = times.value, count = people.value) {
   const s = effects(p.id, a.state)
   const slots = slotsById.value.get(p.id) ?? []
-  const busy = slots.find((b) => conflict(times.value.from, times.value.to, b.starts, b.ends))
+  const busy = slots.find((b) => conflict(range.from, range.to, b.starts, b.ends))
   const used = busy?.checked && busy.starts <= currentTime.value && busy.ends > currentTime.value
   const state = s.closed
     ? '暂停开放'
@@ -194,7 +234,7 @@ function describe(p: Place) {
             ? '服务受限'
             : '可预约'
   const disabled =
-    !!busy || s.blocked || !!(power.value && !s.power && !room.value) || people.value > p.capacity!
+    !!busy || s.blocked || !!(power.value && !s.power && !room.value) || count > p.capacity!
   const area = nameOf(ancestors(p.id).find((x) => x.includes('-Z'))!)
   const description = area + ' · ' + (room.value ? p.capacity + ' 人' : styleLabel(p))
   const facilities = room.value
@@ -216,10 +256,7 @@ function describe(p: Place) {
     description,
     notes,
     score:
-      (disabled ? 100 : 0) +
-      s.faults.length * 8 +
-      (room.value ? p.capacity! - people.value : 0) +
-      slots.length,
+      (disabled ? 100 : 0) + s.faults.length * 8 + (room.value ? p.capacity! - count : 0) + slots.length,
   }
 }
 const result = computed(() =>
@@ -232,7 +269,7 @@ const result = computed(() =>
         (!design.value || p.design === design.value) &&
         p.capacity! >= people.value,
     )
-    .map(describe)
+    .map((p) => describe(p))
     .filter(
       (item) =>
         (!power.value || item.s.power) &&
@@ -241,21 +278,18 @@ const result = computed(() =>
     )
     .sort((x, y) => x.score - y.score || x.p.id.localeCompare(y.p.id)),
 )
-const selectedItem = computed(() => (selected.value ? describe(selected.value) : null))
-const invalidTime = computed(
-  () =>
-    start.value < bounds.value.first ||
-    start.value > bounds.value.last ||
-    start.value % bookingStep !== 0,
+const selectedItem = computed(() =>
+  selected.value ? describe(selected.value, selection.value, party.value) : null,
 )
+function outside(t: number) {
+  return t < bounds.value.first || t > bounds.value.last || t % bookingStep !== 0
+}
 const restriction = computed(() => me.value && me.value.stats.banUntil > a.now)
-const clash = computed(() =>
-  me.value?.bookings.find(
-    (b) =>
-      ['已预约', '已签到'].includes(b.status) &&
-      conflict(b.starts, b.ends, times.value.from, times.value.to),
-  ),
-)
+const overlap = (range: { from: number; to: number }) =>
+  mine.value.find((b) => conflict(b.starts, b.ends, range.from, range.to))
+const filterClash = computed(() => overlap(times.value))
+const invalidTime = computed(() => outside(choice.value))
+const clash = computed(() => overlap(selection.value))
 function tab(value: boolean) {
   room.value = value
   design.value = ''
@@ -276,30 +310,25 @@ watch(
     if (first.value >= n) page.value = Math.max(1, Math.ceil(n / pageSize))
   },
 )
-watch(
-  () => a.stamp('study'),
-  async () => {
-    if (isStudent.value) {
-      try {
-        me.value = await a.api<Personal>('me')
-      } catch (e) {
-        a.error(e)
-      }
-    }
-  },
-  { immediate: true },
-)
 async function confirm() {
-  if (!selected.value || invalidTime.value) return
-  const starts = start.value
+  if (
+    !verified.value ||
+    !selected.value ||
+    invalidTime.value ||
+    selectedItem.value?.disabled ||
+    restriction.value ||
+    clash.value
+  )
+    return
+  const starts = choice.value
   if (
     await a.act(
       'reserve',
       {
         target: selected.value.id,
         starts,
-        ends: starts + duration.value * minute,
-        people: people.value,
+        ends: selection.value.to,
+        people: party.value,
         needPower: power.value,
       },
       '预约成功，请按时在公共终端签到',
@@ -407,61 +436,68 @@ async function confirm() {
         >
       </div>
     </section>
-    <div v-if="invalidTime" class="note warn">时间已过或超出 7 天范围，请重新选择。</div>
-    <div v-else-if="clash" class="note warn">你已在此时段预约了 {{ clash.target }}，请调整时间。</div>
-    <div class="between wrap">
-      <div class="between wrap study-summary">
-        <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
-        <ResultView v-model="list" />
+    <RequestState v-if="!verified" label="个人预约" :failed="failed" @retry="load" />
+    <template v-else>
+      <div v-if="outside(start)" class="note warn">时间已过或超出 7 天范围，请重新选择。</div>
+      <div v-else-if="filterClash" class="note warn">
+        你已在此时段预约了 {{ filterClash.target }}，请调整时间。
       </div>
-      <div class="time-key">
-        <span>可选</span><span>本次</span><span>已占用</span
-        ><small>每 15 分钟一格 · 最多提前 7 天</small>
-      </div>
-    </div>
-    <div class="grid seat-grid" :class="{ 'seat-list': list }">
-      <div
-        v-for="({ p, s, state, disabled, description, notes, busy, slots }, i) in result.slice(
-          first,
-          first + pageSize,
-        )"
-        :key="p.id"
-        class="panel resource"
-        :class="{ preferred: first + i === 0 && !disabled }"
-      >
-        <div class="resource-heading">
-          <div class="icon-box">
-            <DoorOpen v-if="room" /><PlugZap v-else-if="s.power" /><Armchair v-else />
-          </div>
-          <div class="between">
-            <h3>{{ p.id }}</h3>
-            <Tag
-              :value="state"
-              :severity="s.blocked ? 'secondary' : busy ? 'info' : s.faults.length ? 'warn' : 'success'"
-            />
-          </div>
-          <small :title="description">{{ description }}</small>
-          <small :title="notes" :class="{ warning: s.faults.length }">{{ notes }}</small>
+      <div class="between wrap">
+        <div class="between wrap study-summary">
+          <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
+          <ResultView v-model="list" />
         </div>
-        <DayBar
-          :date="date"
-          :from="start"
-          :to="times.to"
-          :slots="slots"
-          :min="bounds.first"
-          :max="bounds.last + bookingStep"
-          :closed="s.blocked"
-        />
-        <div class="between resource-buttons">
-          <Button text size="small" severity="secondary" @click="locate(p.id)"><MapPin />地图</Button>
-          <Button size="small" :outlined="!isStudent || disabled" @click="selected = p"
-            >{{ isStudent && !disabled ? '选择预约' : '时段详情' }}<ArrowRight
-          /></Button>
+        <div class="time-key">
+          <span>可选</span><span>本次</span><span>已占用</span
+          ><small>每 15 分钟一格 · 最多提前 7 天</small>
         </div>
       </div>
-    </div>
-    <div v-if="!result.length" class="empty"><Filter />没有符合条件的空间，请调整时间或筛选条件。</div>
-    <PageBar v-model:page="page" :rows="pageSize" :total="result.length" />
+      <div class="grid seat-grid" :class="{ 'seat-list': list }">
+        <div
+          v-for="({ p, s, state, disabled, description, notes, busy, slots }, i) in result.slice(
+            first,
+            first + pageSize,
+          )"
+          :key="p.id"
+          class="panel resource"
+          :class="{ preferred: first + i === 0 && !disabled }"
+        >
+          <div class="resource-heading">
+            <div class="icon-box">
+              <DoorOpen v-if="room" /><PlugZap v-else-if="s.power" /><Armchair v-else />
+            </div>
+            <div class="between">
+              <h3>{{ p.id }}</h3>
+              <Tag
+                :value="state"
+                :severity="
+                  s.blocked ? 'secondary' : busy ? 'info' : s.faults.length ? 'warn' : 'success'
+                "
+              />
+            </div>
+            <small :title="description">{{ description }}</small>
+            <small :title="notes" :class="{ warning: s.faults.length }">{{ notes }}</small>
+          </div>
+          <DayBar
+            :date="date"
+            :from="start"
+            :to="times.to"
+            :slots="slots"
+            :min="bounds.first"
+            :max="bounds.last + bookingStep"
+            :closed="s.blocked"
+          />
+          <div class="between resource-buttons">
+            <Button text size="small" severity="secondary" @click="locate(p.id)"><MapPin />地图</Button>
+            <Button size="small" :outlined="!isStudent || disabled" @click="selected = p"
+              >{{ isStudent && !disabled ? '选择预约' : '时段详情' }}<ArrowRight
+            /></Button>
+          </div>
+        </div>
+      </div>
+      <div v-if="!result.length" class="empty"><Filter />没有符合条件的空间，请调整时间或筛选条件。</div>
+      <PageBar v-model:page="page" :rows="pageSize" :total="result.length" />
+    </template>
   </div>
   <Dialog
     :visible="!!selected"
@@ -470,7 +506,8 @@ async function confirm() {
     :header="isStudent ? '确认预约信息' : '查看资源时段'"
     @update:visible="selected = undefined"
   >
-    <div v-if="selected && selectedItem" class="form reservation">
+    <RequestState v-if="!verified" label="个人预约" :failed="failed" @retry="load" />
+    <div v-else-if="selected && selectedItem" class="form reservation">
       <div class="between">
         <h2>{{ selected.id }}</h2>
         <Tag :value="selectedItem.state" />
@@ -486,7 +523,7 @@ async function confirm() {
       <div class="two">
         <label
           >预约日期<Select
-            v-model="date"
+            v-model="choiceDate"
             :options="dates"
             option-label="label"
             option-value="value"
@@ -495,7 +532,7 @@ async function confirm() {
         /></label>
         <label
           >使用时长<Select
-            v-model="duration"
+            v-model="lengthChoice"
             :options="durations"
             option-label="label"
             option-value="value"
@@ -504,16 +541,16 @@ async function confirm() {
       </div>
       <label v-if="room"
         >同行人数（含本人）<InputNumber
-          v-model="people"
+          v-model="party"
           :min="1"
           :max="selected.capacity"
           show-buttons
           :allow-empty="false"
       /></label>
       <TimeGrid
-        v-model="start"
-        :date="date"
-        :duration="duration"
+        v-model="choice"
+        :date="choiceDate"
+        :duration="lengthChoice"
         :min="bounds.first"
         :max="bounds.last"
         :slots="selectedItem.slots"
@@ -528,9 +565,9 @@ async function confirm() {
       </p>
     </div>
     <template #footer>
-      <div v-if="selected && selectedItem" class="booking-footer">
+      <div v-if="verified && selected && selectedItem" class="booking-footer">
         <div class="chosen-time">
-          <b>{{ dayLabel(date, today) }} · {{ rangeLabel(start, times.to) }}</b
+          <b>{{ dayLabel(choiceDate, today) }} · {{ rangeLabel(choice, selection.to) }}</b
           ><small>北京时间</small>
         </div>
         <p
@@ -550,6 +587,9 @@ async function confirm() {
           }}
         </p>
         <div class="actions">
+          <Button severity="secondary" text @click="selected = undefined">{{
+            isStudent ? '取消' : '关闭'
+          }}</Button>
           <Button v-if="!quick" severity="secondary" outlined @click="locate(selected.id)"
             ><MapPin />定位</Button
           >

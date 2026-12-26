@@ -1,5 +1,5 @@
 import { ensureOnDuty } from './attendance'
-import { minute, transitions } from '../../../packages/shared'
+import { minute, transitions, taskPageSize } from '../../../packages/shared'
 import type { Task, Issue, Claim, Supply, TaskState } from '../../../packages/shared'
 import { ancestors, byId, liftCode, liftStops, visible } from '../../../packages/spatial'
 import { change, validTarget, affected } from './context'
@@ -396,9 +396,19 @@ export async function reclaim(ctx: Context) {
   change(ctx, 'news', 'staff')
   return { count: tasks.length }
 }
-type TaskQuery = { q?: string; state?: string; source?: string; page?: number; focus?: string }
+type TaskQuery = {
+  q?: string
+  state?: string
+  source?: string
+  page?: number
+  focus?: string
+  kind?: string
+  order?: string
+  from?: number
+  until?: number
+}
 export async function taskList(c: import('./db').Conn, assignee?: string, filter: TaskQuery = {}) {
-  const params: string[] = [],
+  const params: (string | number)[] = [],
     where = ['1=1']
   if (assignee) {
     where.push('t.assignee=?')
@@ -410,14 +420,34 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
   }
   if (filter.q?.trim()) {
     const q = filter.q.trim()
-    where.push("LOCATE(?,CONCAT_WS(' ',t.id,t.kind,t.target,t.detail,b.title,u.name))>0")
+    where.push("LOCATE(?,CONCAT_WS(' ',t.id,t.kind,t.target,t.detail,t.report,b.title,u.id,u.name))>0")
     params.push(q)
+  }
+  // Completion is a terminal transition. Undo removes the task from this
+  // status and completing it again stamps a new changed time.
+  const completed = filter.state === '已完成'
+  if (completed) {
+    const filters: string[] = []
+    if (filter.kind) {
+      filters.push('t.kind=?')
+      params.push(filter.kind)
+    }
+    if (filter.from != null) {
+      filters.push('t.changed>=?')
+      params.push(filter.from)
+    }
+    if (filter.until != null) {
+      filters.push('t.changed<?')
+      params.push(filter.until)
+    }
+    // Keep pending-tab badges independent of the history date range.
+    if (filters.length) where.push("(t.status<>'已完成' OR (" + filters.join(' AND ') + '))')
   }
   const joins =
     ' FROM ls_task t LEFT JOIN ls_book b ON b.id=t.bookId LEFT JOIN ls_user u ON u.id=t.assignee'
   const history = ' LEFT JOIN ls_history h ON t.id=h.taskId AND t.version=h.version AND h.undone=0'
   const fields =
-    "SELECT t.*,b.title bookTitle,h.action lastAction,h.actor lastActor,h.created lastTime,h.snapshot->>'$.handoff' AS handoff"
+    "SELECT t.*,CASE WHEN t.status='已完成' THEN t.changed END AS completedAt,b.title bookTitle,h.action lastAction,h.actor lastActor,h.created lastTime,h.snapshot->>'$.handoff' AS handoff"
   const counts = await rows<{ status: string; n: number }>(
     c,
     'SELECT t.status,COUNT(*) n' + joins + ' WHERE ' + where.join(' AND ') + ' GROUP BY t.status',
@@ -436,7 +466,16 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
     where.push('t.status=?')
     params.push(status)
   }
-  const limit = filter.page ? 24 : 200
+  const limit = filter.page ? taskPageSize(status) : 200
+  const order = !completed
+    ? "(t.status IN ('已完成','已取消')), (t.status='执行中') DESC,t.priority DESC,t.changed DESC"
+    : filter.order === 'earliest'
+      ? 't.changed ASC'
+      : filter.order === 'kind'
+        ? 't.kind,t.changed DESC'
+        : filter.order === 'target'
+          ? 't.target,t.changed DESC'
+          : 't.changed DESC'
   const tasks = await rows<Task>(
     c,
     fields +
@@ -444,7 +483,9 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
       history +
       ' WHERE ' +
       where.join(' AND ') +
-      " ORDER BY (t.status IN ('已完成','已取消')), (t.status='执行中') DESC,t.priority DESC,t.changed DESC,t.id LIMIT ? OFFSET ?",
+      ' ORDER BY ' +
+      order +
+      ',t.id LIMIT ? OFFSET ?',
     [...params, limit, ((filter.page ?? 1) - 1) * limit],
   )
   let focused: Task | undefined

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import MultiSelect from 'primevue/multiselect'
 import {
   Play,
@@ -65,35 +67,39 @@ function preset(mode: string) {
   if (config.value) config.value.population = readerPresets[mode].pool
 }
 let timer: number
-async function load(initial = false) {
-  try {
-    const result = await a.api<{
-      world: World
-      reclaimable: number
-      occupied: number
-      planned: typeof planned.value
-    }>('control')
-    reclaimable.value = result.reclaimable
-    occupied.value = result.occupied
-    planned.value = result.planned
-    actual.value = result.world.simulation
-    if (initial || !config.value) {
-      config.value = { movement: true, ...result.world.simulation }
-      emergencyText.value = result.world.emergency?.text || ''
-      blocked.value = result.world.emergency?.blocked || []
-    }
-  } catch (e) {
-    a.error(e)
+const revision = ref(0)
+const {
+  data: control,
+  failed,
+  load,
+} = useQuery<{
+  world: World
+  reclaimable: number
+  occupied: number
+  planned: typeof planned.value
+}>(
+  () => 'control',
+  () => revision.value,
+)
+watch(control, (result) => {
+  if (!result) return
+  reclaimable.value = result.reclaimable
+  occupied.value = result.occupied
+  planned.value = result.planned
+  actual.value = result.world.simulation
+  if (!config.value) {
+    config.value = { movement: true, ...result.world.simulation }
+    emergencyText.value = result.world.emergency?.text || ''
+    blocked.value = result.world.emergency?.blocked || []
   }
-}
+})
 watch([() => a.stamp('sim'), () => a.stamp('study')], () => {
   if (!timer)
     timer = window.setTimeout(() => {
       timer = 0
-      void load()
+      revision.value++
     }, 1500)
 })
-onMounted(() => load(true))
 onBeforeUnmount(() => clearTimeout(timer))
 async function simulation(running: boolean) {
   if (!config.value) return
@@ -144,7 +150,8 @@ async function publish() {
     </div>
     <div class="two collapse start">
       <div class="stack">
-        <article v-if="config && actual" class="panel">
+        <RequestState v-if="!config || !actual" label="仿真配置" :failed="failed" @retry="load" />
+        <article v-else class="panel">
           <div class="between">
             <h2 class="row"><Activity class="primary" />持续运营仿真</h2>
             <Tag

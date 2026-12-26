@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useQuery } from '../components/useQuery'
 import {
   ArrowLeft,
   Search,
@@ -32,7 +33,7 @@ import {
   liftCode,
   liftPose,
   liftLoad,
-  unloadTime,
+  liftFinish,
   landingPose,
   metres,
   directlyClosed,
@@ -98,7 +99,7 @@ watch(
     const moving = () =>
       !!car &&
       (liftPose(car, liftTime.value + a.serverOffset).moving ||
-        (car.trip?.end ?? 0) + unloadTime > liftTime.value + a.serverOffset)
+        liftFinish(car) > liftTime.value + a.serverOffset)
     if (!moving()) return
     const timer = window.setInterval(() => {
       liftTime.value = Date.now()
@@ -161,7 +162,6 @@ const activeLayers = computed(() =>
 const unlit = computed(() => darkZones(objects.value, a.state))
 const search = ref(''),
   dropdown = ref(false),
-  found = ref<Book[]>([]),
   report = ref(''),
   show3D = ref(false),
   loading = ref(false),
@@ -190,7 +190,12 @@ const canvas = ref<{
   scale = ref(1),
   drawer = ref<HTMLElement>()
 const source = computed(() =>
-  r.query.from === 'study' || r.query.from === 'records' || r.query.from === 'books' ? r.query.from : '',
+  r.query.from === 'study' ||
+  r.query.from === 'records' ||
+  r.query.from === 'books' ||
+  (r.query.from === 'tasks' && a.internal)
+    ? r.query.from
+    : '',
 )
 function returnToSource() {
   if (!source.value) return
@@ -243,8 +248,17 @@ function toggleSheet(e: MouseEvent) {
 const three = shallowRef<any>(),
   active3d = ref(false)
 const component = computed(() => (active3d.value && three.value ? three.value : Plan))
-let timer: number,
-  request = 0
+const {
+  data: booksFound,
+  loading: searching,
+  failed: searchFailed,
+  load: retrySearch,
+} = useQuery<{ items: Book[] }>(
+  () => (search.value.trim() ? 'books?q=' + encodeURIComponent(search.value.trim()) : ''),
+  () => a.stamp('books'),
+  230,
+)
+const found = computed(() => booksFound.value?.items.slice(0, 6) ?? [])
 const results = computed(() => {
   const q = search.value.trim().toLowerCase()
   return q
@@ -260,21 +274,6 @@ const results = computed(() => {
         .slice(0, 12)
     : []
 })
-watch(search, (value) => {
-  clearTimeout(timer)
-  found.value = []
-  const n = ++request
-  if (value.trim())
-    timer = window.setTimeout(async () => {
-      try {
-        const result = await a.api<{ items: Book[] }>('books?q=' + encodeURIComponent(value.trim()))
-        if (n === request) found.value = result.items.slice(0, 6)
-      } catch (e) {
-        a.error(e)
-      }
-    }, 230)
-})
-onBeforeUnmount(() => clearTimeout(timer))
 const origin = ref('')
 watch(
   () => selected.value?.id,
@@ -571,13 +570,15 @@ async function closePlace() {
       <div class="map-toolbar">
         <button v-if="source && !escape" class="return-link" @click="returnToSource">
           <ArrowLeft />{{
-            source === 'books'
-              ? '返回检索'
-              : source === 'records'
-                ? '返回记录'
-                : a.role === 'student'
-                  ? '返回预约'
-                  : '返回资源'
+            source === 'tasks'
+              ? '返回任务'
+              : source === 'books'
+                ? '返回检索'
+                : source === 'records'
+                  ? '返回记录'
+                  : a.role === 'student'
+                    ? '返回预约'
+                    : '返回资源'
           }}
         </button>
         <div class="search lookup grow">
@@ -602,7 +603,11 @@ async function closePlace() {
               <Library /><b>{{ b.title }}</b
               ><small>{{ b.shelf || '内部馆藏' }}</small>
             </button>
-            <p v-if="!results.length && !found.length" class="muted">未找到匹配项</p>
+            <p v-if="searching" role="status" class="muted">正在检索馆藏…</p>
+            <button v-else-if="searchFailed" @mousedown.prevent @click="retrySearch()">
+              馆藏检索失败，点击重试
+            </button>
+            <p v-else-if="!results.length && !found.length" class="muted">未找到匹配项</p>
           </div>
         </div>
         <LayerPanel v-if="!escape" v-model="chosenLayers" :internal="a.internal" />
@@ -838,10 +843,10 @@ async function closePlace() {
               : '轿厢 ' +
                 liftPosition.floor +
                 ' · ' +
-                (!landing?.docked && !['上行', '下行'].includes(liftPosition.phase)
-                  ? '停靠'
-                  : liftPosition.phase) +
-                (lift.trip && liftPosition.moving ? ' → ' + lift.trip.to : '')
+                liftPosition.phase +
+                (liftPosition.toward && liftPosition.toward !== liftPosition.floor
+                  ? (liftPosition.call ? '接客 → ' : ' → ') + liftPosition.toward
+                  : '')
           }}
           · {{ liftLoad(lift, liftTime + a.serverOffset) }} / {{ selected.capacity }} 人
           <div class="lift-line" aria-label="轿厢所在楼层">
@@ -862,6 +867,7 @@ async function closePlace() {
                     ? '正在关闭'
                     : '已打开'
             }}
+            <span v-if="liftPosition.call === selected.floor"> · 已呼梯</span>
             <span v-if="!a.state.traffic?.running"> · 仿真已暂停</span>
           </p>
           <template v-if="active3d">
@@ -962,11 +968,11 @@ async function closePlace() {
         </div>
         <hr />
         <template v-if="selected.kind === 'shelf' && !selected.private">
-          <div class="three shelf-numbers">
+          <div v-if="item.shelf" class="three shelf-numbers">
             <div
               v-for="[v, k] in [
-                [item.shelf?.available ?? 0, '在架'],
-                [item.shelf?.allocated ?? 0, '已分配'],
+                [item.shelf.available, '在架'],
+                [item.shelf.allocated, '已分配'],
                 [levels * tierCapacity, '总容量'],
               ]"
               :key="String(k)"

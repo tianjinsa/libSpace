@@ -23,6 +23,7 @@
     "test": "vitest run",
     "test:layout": "tsx scripts/layout.ts",
     "test:flow": "node --env-file=.env scripts/flow.mjs --local-demo",
+    "test:loading": "node scripts/loading.mjs",
     "test:input": "node --env-file=.env scripts/map-input.mjs",
     "test:e2e": "node --env-file=.env scripts/plan-check.mjs",
     "format": "prettier --write \"apps/**/*.{vue,ts,css,json,html}\" \"packages/**/*.{ts,json}\" \"database/**/*.ts\" \"tests/*.ts\" \"scripts/*.{cjs,mjs,ts}\" vitest.config.ts"

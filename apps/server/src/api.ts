@@ -13,6 +13,7 @@ import {
   overviewTopics,
   libraryDay,
   taskKinds,
+  taskOrders,
   problemKinds,
   day,
   terminal,
@@ -252,6 +253,10 @@ export function register(app: FastifyInstance, publish: Publish) {
           focus: opt(id),
           state: opt(str(16)),
           source: opt(choice(['sim', 'human'])),
+          kind: opt(choice(taskKinds)),
+          order: opt(choice(Object.keys(taskOrders))),
+          from: opt(num(0, 8640000000000000)),
+          until: opt(num(1, 8640000000000000)),
           page: opt(num(1, 100000)),
           view: opt(choice(['team', 'tasks', 'supplies'])),
         }),
@@ -270,7 +275,15 @@ export function register(app: FastifyInstance, publish: Publish) {
         if (q.view === 'team') return { workers: people }
         const stock = await supplyData(c, assignee)
         if (q.view === 'supplies') return { workers: people, ...stock }
-        const list = await taskList(c, assignee, { ...q, page: q.page ? Number(q.page) : undefined })
+        const from = q.from == null ? undefined : Number(q.from)
+        const until = q.until == null ? undefined : Number(q.until)
+        ensure(from == null || until == null || from < until, '完成日期范围无效', 400)
+        const list = await taskList(c, assignee, {
+          ...q,
+          from,
+          until,
+          page: q.page ? Number(q.page) : undefined,
+        })
         return { workers: people, ...stock, ...list }
       })
     },

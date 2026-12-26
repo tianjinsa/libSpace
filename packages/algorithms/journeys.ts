@@ -3,6 +3,7 @@ import {
   floorAt,
   levelOf,
   readerSeed,
+  readerSpeed,
   rideWindow,
   type LiftCode,
   type Ride,
@@ -130,7 +131,7 @@ export function journey(v: Visit, blocked: string[], passages?: Passages): Journ
   const preferred = target.rotation ? 1 : target.y > 135 ? 2 : 0
   const gates = circuit(publicEntrances, (v.at + seed) % publicEntrances.length)
   if (v.gate) gates.sort((a, b) => Number(b === v.gate) - Number(a === v.gate))
-  const speed = 2.42 + (seed % 9) * 0.084
+  const speed = readerSpeed(seed)
   const steps: Walk[] = []
   let time = v.at,
     distance = 0,
@@ -219,7 +220,14 @@ export function journey(v: Visit, blocked: string[], passages?: Passages): Journ
     const port = approach(lift, depth(lift) / 2 + 1.3)
     const sill = approach(lift, depth(lift) / 2 - 1, (r.slot % 2 ? 1 : -1) * 0.75)
     const slot = approach(lift, (Math.floor(r.slot / 4) - 1) * 2.17, ((r.slot % 4) - 1.5) * 1.85)
-    fit(enter, true)
+    if (r.ready !== undefined) {
+      // End the walk at the landing before pressing the call button. The
+      // passenger faces the door while the car responds and others board.
+      fit(r.ready)
+      const q = steps.at(-1)!.b
+      heading = Math.atan2(sill.x - q.x, sill.y - q.y)
+      if (time < enter) walk(from, q, q, enter - time)
+    } else fit(enter, true)
     walk(from, steps.at(-1)!.b, sill, 440)
     walk(from, sill, slot, boarded - enter - 440)
     heading = (lift.angle * Math.PI) / 180 - lift.rotation
@@ -301,8 +309,11 @@ export function journey(v: Visit, blocked: string[], passages?: Passages): Journ
         const entryCount = Math.ceil(lanes / 2)
         const count = down && lanes > 1 ? lanes - entryCount : entryCount
         const first = (ride?.slot ?? preference) % count
-        const deadline = down ? v.end : ride ? rideWindow(ride).enter : v.end
-        const slack = deadline ? Math.min(5400, Math.max(0, (deadline - v.at - 3600) * 0.28)) : 0
+        const deadline = down ? v.end : ride ? (ride.ready ?? rideWindow(ride).enter) : v.end
+        // The exit scanner may only borrow time from the walk after
+        // alighting. The longer ride and wait before it are already fixed.
+        const earliest = down && ride ? rideWindow(ride).clear : v.at
+        const slack = deadline ? Math.min(5400, Math.max(0, (deadline - earliest - 3600) * 0.28)) : 0
         const gateOrder = Array.from({ length: count }, (_, i) => (first + i) % count)
         const pass = passages?.book(
           gateOrder.map((i) => door.id + (down ? ':out:' : ':in:') + i),

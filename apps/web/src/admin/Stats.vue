@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import { useApp, resources, levels, tierCapacity, publicShelves } from '../store'
 import type { World, FloorUsage } from '../store'
 import { RefreshCw, Activity, ChevronRight } from 'lucide-vue-next'
@@ -25,10 +27,18 @@ type Stats = {
     allocated: number
   }
 }
-const a = useApp(),
-  data = ref<{ world: World; stats: Stats }>(),
-  stats = computed(() => data.value?.stats),
-  loading = ref(false)
+const a = useApp()
+const revision = ref(0)
+const {
+  data,
+  failed,
+  fetching: loading,
+  load,
+} = useQuery<{ world: World; stats: Stats }>(
+  () => 'admin',
+  () => revision.value,
+)
+const stats = computed(() => data.value?.stats)
 const total = (list: Entry[]) => list.reduce((n, b) => n + b.value, 0)
 const split = computed(() =>
   stats.value
@@ -61,28 +71,16 @@ const summary = computed(() => {
   ]
 })
 let timer: number
-async function load() {
-  if (loading.value) return
-  loading.value = true
-  try {
-    data.value = await a.api('admin')
-  } catch (e) {
-    a.error(e)
-  } finally {
-    loading.value = false
-  }
-}
 watch(
   () => a.stamp('books', 'study', 'issues', 'staff', 'supplies', 'sim'),
   () => {
     if (!timer)
       timer = window.setTimeout(() => {
         timer = 0
-        void load()
+        revision.value++
       }, 2000)
   },
 )
-void load()
 onBeforeUnmount(() => clearTimeout(timer))
 function locate(i: number) {
   const id = stats.value?.hot[i]?.shelf
@@ -101,10 +99,10 @@ function locate(i: number) {
         <Button severity="secondary" outlined :loading="loading" @click="load"><RefreshCw />刷新</Button>
       </div>
     </div>
-    <div v-if="stats" class="metric-grid summary">
+    <RequestState v-if="!stats" label="运营统计" :failed="failed" @retry="load" />
+    <div v-else class="metric-grid summary">
       <div v-for="[name, value, unit] in summary" :key="String(name)" class="panel metric">
-        <small>{{ name }}</small
-        ><strong
+        <small>{{ name }}</small><strong
           >{{ value }} <small>{{ unit }}</small></strong
         >
       </div>

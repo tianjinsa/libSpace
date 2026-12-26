@@ -18,6 +18,7 @@ import {
   processClaim,
   adjustSupply,
   relevant,
+  taskList,
 } from '../apps/server/src/tasks'
 import {
   reserve,
@@ -34,6 +35,7 @@ import { effects } from '../packages/algorithms'
 import { createTask } from '../apps/server/src/dispatch'
 import { punch, endDueShifts, refreshDuties, attendance } from '../apps/server/src/attendance'
 import { configure } from '../apps/server/src/simulation'
+import { assignRides } from '../apps/server/src/lifts'
 import { admitReaders } from '../apps/server/src/admissions'
 import { commitVisits, resetVisits, traffic } from '../apps/server/src/traffic'
 import { overview } from '../apps/server/src/views'
@@ -231,6 +233,26 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     await step(cleanup.task, '接收')
     await expect(step(cleanup.task, '开始')).rejects.toThrow(/暂停或完成/)
     await step(t, '完成', { report: '复查已通过' })
+    const completed = await job(t)
+    const search = {
+      state: '已完成',
+      page: 1,
+      q: t,
+      kind: completed.kind,
+      from: completed.changed,
+      until: completed.changed + 1,
+      order: 'earliest',
+    }
+    expect(await taskList(c, undefined, search)).toMatchObject({
+      total: 1,
+      tasks: [{ id: t, completedAt: completed.changed, report: '复查已通过' }],
+    })
+    expect((await taskList(c, completed.assignee!, search)).total).toBe(1)
+    expect((await taskList(c, keys.student, search)).total).toBe(0)
+    expect(
+      (await taskList(c, undefined, { ...search, from: undefined, until: completed.changed })).total,
+    ).toBe(0)
+    expect((await taskList(c, undefined, { ...search, kind: '保洁' })).total).toBe(0)
     const newTitle = (quantity: number, allocated: number) =>
       intake(admin, {
         title: '测试馆藏',
@@ -391,10 +413,16 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     await admitReaders(mock, sample)
     const inbound = mock.visits!.filter((v) => v.kind === 'in')
     expect(inbound.length).toBeGreaterThan(0)
-    const first = inbound[0]
+    expect(assignRides(w.lifts, inbound, await availability(c, w))).toBe(true)
+    const first = inbound.find((v) => v.ride)!
+    expect(first.ride!.ready).toBeGreaterThan(first.at)
     commitVisits(inbound)
     const publicTrips = traffic(true, true)
-    expect(publicTrips.visits.every((v) => !('booking' in v) && !('userId' in v))).toBe(true)
+    expect(
+      publicTrips.visits.every(
+        (v) => !('booking' in v) && !('userId' in v) && !('earliest' in v) && !('returnTime' in v),
+      ),
+    ).toBe(true)
     expect(traffic(true, true, publicTrips.cursor).visits).toHaveLength(0)
     expect(traffic(true, false).visits).toHaveLength(0)
     const seatState = () =>

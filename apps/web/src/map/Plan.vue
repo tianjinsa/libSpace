@@ -84,7 +84,9 @@ function animate({ cars, readers, away }: Motion) {
     if (view.label.text !== text) view.label.text = text
     view.label.alpha = car.disabled ? 1 : 0.38 + 0.62 * Math.abs(Math.cos(Math.PI * car.level))
     view.body.alpha = car.disabled ? 0.25 : 0.47 + 0.53 * at
-    view.light.alpha = car.disabled ? 0 : 0.08 + 0.92 * at * car.open
+    const called = car.call === props.scene.floor
+    view.light.tint = called ? '#ffb23f' : '#65ffce'
+    view.light.alpha = car.disabled ? 0 : called ? 1 : 0.08 + 0.92 * at * car.open
   }
   const muted = thematic(props.scene)
   const people = pedestrians.clear()
@@ -917,9 +919,7 @@ function draw() {
         })
         name.anchor.set(0.5)
         name.position.set((spec.x - cx) * U, (spec.y - cy) * U)
-        const light = new Graphics()
-          .roundRect(-w * 2.6, h * 5 - 4.5, w * 5.2, 5, 1.2)
-          .fill(inkFor('#65ffce'))
+        const light = new Graphics().roundRect(-w * 2.6, h * 5 - 4.5, w * 5.2, 5, 1.2).fill('#ffffff')
         light.rotation = (-p.angle * Math.PI) / 180
         if (p.angle === 90) light.position.x = (w - h) * 5
         car.addChild(outer, body, label, name, light)

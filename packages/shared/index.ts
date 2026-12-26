@@ -70,6 +70,13 @@ export const taskKinds = [
   '备品领取',
   '临时任务',
 ]
+export const taskPageSize = (state?: string) => (state === '已完成' ? 48 : 24)
+export const taskOrders = {
+  latest: '完成时间从晚到早',
+  earliest: '完成时间从早到晚',
+  kind: '按任务类型',
+  target: '按位置编号',
+}
 export type TaskState =
   | '待分配'
   | '待接收'
@@ -126,7 +133,15 @@ export const readerPresets: Record<string, { pool: number; occupancy: number; st
   高借阅需求: { pool: 1100, occupancy: 0.38, steps: 3 },
   集中维修: { pool: 850, occupancy: 0.29, steps: 3 },
 }
-export type Ride = { code: LiftCode; slot: number; start: number; end: number }
+export type Ride = {
+  code: LiftCode
+  slot: number
+  start: number
+  end: number
+  /** Agreed time at the landing, independent of boarding order. */
+  ready?: number
+  size?: number
+}
 export type Visit = {
   at: number
   target: string
@@ -144,17 +159,27 @@ export type Traffic = {
   cursor: number
   delta?: boolean
 }
+const crossingTime = 1450
+const passengerGap = 540
+const clearance = 650
+const boardTime = (size: number) => (size - 1) * passengerGap + crossingTime + clearance
 export const unloadTime = 4200
+export const unloadingTime = (size?: number) => (size ? 300 + boardTime(size) : unloadTime)
 export function rideWindow(r: Omit<Ride, 'code'>) {
-  const enter = r.start - 3950 + r.slot * 190,
-    exit = r.end + 140 + (11 - r.slot) * 190
-  return { enter, boarded: enter + 1450, exit, clear: exit + 1450 }
+  // Keep already issued single-leg tickets valid during a rolling upgrade.
+  const enter = r.size
+    ? r.start - boardTime(r.size) + r.slot * passengerGap
+    : r.start - 3950 + r.slot * 190
+  const exit = r.size
+    ? r.end + 300 + (r.size - 1 - r.slot) * passengerGap
+    : r.end + 140 + (11 - r.slot) * 190
+  return { enter, boarded: enter + crossingTime, exit, clear: exit + crossingTime }
 }
 export function liftLoad(car: Lift, now: number) {
   if (!car.trip) return car.people
   let n = 0
   for (let slot = 0; slot < car.people; slot++) {
-    const w = rideWindow({ ...car.trip, slot })
+    const w = rideWindow({ ...car.trip, size: car.trip.pickup ? car.people : undefined, slot })
     if (now >= w.enter + 730 && now < w.exit + 730) n++
   }
   return n
@@ -164,6 +189,7 @@ export function readerSeed(target: string) {
   for (const c of target) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0
   return hash
 }
+export const readerSpeed = (seed: number) => 2.42 + (seed % 9) * 0.084
 export type Control = {
   mode: string
   running: boolean
@@ -186,7 +212,12 @@ export type Lift = {
   people: number
   direction: '停靠' | '上行' | '下行'
   door: '开' | '关'
-  trip?: { to: string; start: number; end: number }
+  trip?: {
+    to: string
+    start: number
+    end: number
+    pickup?: { floor: string; called: number; openAt: number }
+  }
   nextAt?: number
   openingAt?: number
 }
@@ -194,13 +225,54 @@ export const levelOf = (floor: string) => (floor === 'B01' ? 0 : Number(floor.sl
 export const floorAt = (level: number) => (level < 0.5 ? 'B01' : 'F0' + Math.round(level))
 export const liftDoorTime = 1050
 export const liftSettleTime = 400
-export function liftPose(car: Lift, now: number) {
+const callDelay = 600
+const travelTime = (from: string, to: string) => 1700 + Math.abs(levelOf(to) - levelOf(from)) * 950
+
+export function pickupTime(parked: string, from: string) {
+  return callDelay + (parked === from ? 0 : travelTime(parked, from) + liftSettleTime)
+}
+
+/** The first arrival calls the car. Later members may join the same stop,
+ * but nobody is asked to cross a closed door or board before reaching it. */
+export function scheduleLift(parked: string, from: string, to: string, arrivals: number[]) {
+  if (!arrivals.length || arrivals.length > 12 || from === to) throw new Error('无效的电梯班次')
+  const called = Math.min(...arrivals)
+  const openAt = called + pickupTime(parked, from)
+  const firstEntry = Math.max(
+    openAt + liftDoorTime + 320,
+    ...arrivals.map((ready, slot) => ready + 320 - slot * passengerGap),
+  )
+  const start = firstEntry + boardTime(arrivals.length)
+  const end = start + 2 * (liftDoorTime + liftSettleTime) + travelTime(from, to)
+  return { pickup: { floor: from, called, openAt }, to, start, end }
+}
+
+export function liftFinish(car: Lift) {
   const { trip } = car
-  const start = levelOf(car.floor)
-  const ease = (k: number) => {
-    const x = Math.min(1, Math.max(0, k))
-    return x * x * (3 - 2 * x)
-  }
+  if (!trip) return 0
+  return (
+    trip.end +
+    (trip.pickup ? unloadingTime(car.people) + liftDoorTime : car.people ? unloadingTime() : 0)
+  )
+}
+
+function ease(k: number) {
+  const x = Math.min(1, Math.max(0, k))
+  return x * x * (3 - 2 * x)
+}
+
+export type LiftPose = {
+  level: number
+  floor: string
+  open: number
+  phase: string
+  moving: boolean
+  toward?: string
+  call?: string
+}
+export function liftPose(car: Lift, now: number): LiftPose {
+  const { trip } = car
+  const parked = levelOf(car.floor)
   if (!trip) {
     const open =
       car.door === '关'
@@ -210,12 +282,35 @@ export function liftPose(car: Lift, now: number) {
           : ease((now - car.openingAt) / liftDoorTime)
     const moving = car.door === '开' && open < 1
     return {
-      level: start,
+      level: parked,
       floor: car.floor,
       open,
-      phase: moving ? '开门中' : open ? '开门停靠' : '关门停靠',
+      phase: moving ? '开门中' : open ? '开门停靠' : '待命',
       moving,
     }
+  }
+  const { pickup } = trip
+  const start = levelOf(pickup?.floor ?? car.floor)
+  if (pickup && now < trip.start) {
+    const { called, openAt, floor } = pickup
+    if (now < called) return { level: parked, floor: car.floor, open: 0, phase: '待命', moving: false }
+    if (now < openAt) {
+      const leave = called + callDelay
+      const arrive = openAt - liftSettleTime
+      const progress = now < leave ? 0 : ease((now - leave) / (arrive - leave))
+      const level = parked + (start - parked) * progress
+      const phase =
+        now < leave ? '响应呼梯' : now >= arrive ? '平层停稳' : start > parked ? '上行' : '下行'
+      return { level, floor: floorAt(level), open: 0, phase, moving: true, toward: floor, call: floor }
+    }
+    const open = ease((now - openAt) / liftDoorTime)
+    return { level: start, floor, open, phase: open < 1 ? '开门中' : '正在上客', moving: true }
+  }
+  if (pickup && now >= trip.end) {
+    const finish = liftFinish(car)
+    const open = ease((finish - now) / liftDoorTime)
+    const phase = now >= finish ? '待命' : open < 1 ? '关门中' : '正在下客'
+    return { level: levelOf(trip.to), floor: trip.to, open, phase, moving: now < finish }
   }
   const shut = trip.start + liftDoorTime,
     unlock = trip.end - liftDoorTime
@@ -239,13 +334,22 @@ export function liftPose(car: Lift, now: number) {
         : now < leave
           ? '准备出发'
           : now < arrive
-            ? car.direction
+            ? levelOf(trip.to) > start
+              ? '上行'
+              : '下行'
             : now < unlock
               ? '平层停稳'
               : now < trip.end
                 ? '开门中'
                 : '开门停靠'
-  return { level, floor: floorAt(level), open, phase, moving: now < trip.end }
+  return {
+    level,
+    floor: floorAt(level),
+    open,
+    phase,
+    moving: now < trip.end,
+    toward: now < arrive ? trip.to : undefined,
+  }
 }
 
 export function landingPose(pose: ReturnType<typeof liftPose>, floor: string, disabled = false) {
@@ -255,7 +359,7 @@ export function landingPose(pose: ReturnType<typeof liftPose>, floor: string, di
 }
 export type LiftStates = Record<LiftCode, Lift>
 export function initialLifts(): LiftStates {
-  const parked = (floor: string): Lift => ({ floor, people: 0, direction: '停靠', door: '开' })
+  const parked = (floor: string): Lift => ({ floor, people: 0, direction: '停靠', door: '关' })
   return { EL01: parked('F01'), EL02: parked('F03'), EL03: parked('F06') }
 }
 /** Sparse operator switches. A missing zone has both switches on. */

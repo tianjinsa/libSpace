@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, defineAsyncComponent } from 'vue'
+import { computed, ref, defineAsyncComponent, watch } from 'vue'
+import RequestState from '../components/RequestState.vue'
 import CatalogueSearch from './CatalogueSearch.vue'
 import BookMatch from './BookMatch.vue'
 import { useCatalogue } from './catalogue'
@@ -19,7 +20,7 @@ import {
 } from 'lucide-vue-next'
 import PageBar from '../components/PageBar.vue'
 import ResultView from '../components/ResultView.vue'
-import { useListView } from '../components/resultView'
+import { useListView, useResultArea } from '../components/resultView'
 import { useApp, nameOf } from '../store'
 import type { Book } from '../store'
 const Machine = defineAsyncComponent(() => import('./Machine.vue'))
@@ -41,6 +42,8 @@ const {
   editionCount,
   total,
   grouped,
+  changing,
+  paging,
   loading,
   failed,
   pickupClosed,
@@ -55,6 +58,22 @@ const {
   compare,
   previous,
 } = useCatalogue()
+useResultArea('resultArea', () => changing.value && !failed.value && !yearError.value)
+const ready = computed(() => !changing.value && !failed.value && !yearError.value)
+const scan = ref<string>()
+watch(
+  () => selected.value?.id,
+  () => {
+    scan.value = undefined
+  },
+)
+async function confirmScan() {
+  const book = selected.value
+  if (!book || book.id !== scan.value || !book.available || closed(book) || !ready.value || a.pending)
+    return
+  await take(book, false)
+  scan.value = undefined
+}
 const manager = ref(false),
   managedBook = ref<Book>()
 const palette = ['#354e7c', '#23685f', '#805440', '#5b5393', '#34668d', '#7f4956', '#355d66', '#506289']
@@ -135,6 +154,7 @@ function done() {
         :total="total"
         :editions="editionCount"
         :loading="loading"
+        :ready="ready"
         :deep="!!route.query.id"
         @toggle="form.expanded = !form.expanded"
         @update="update"
@@ -145,34 +165,39 @@ function done() {
       <div v-else class="comparison-head panel">
         <Button text size="small" @click="previous"><ArrowLeft />返回检索结果</Button>
         <h2>《{{ comparison.title }}》</h2>
-        <span class="grow">符合当前条件的 {{ total }} 个版本</span>
+        <span class="grow"
+          ><template v-if="ready">符合当前条件的 {{ total }} 个版本</template></span
+        >
         <ResultView v-model="list" />
       </div>
-      <section aria-label="馆藏检索结果" class="catalogue-results">
+      <section
+        ref="resultArea"
+        aria-label="馆藏检索结果"
+        class="catalogue-results"
+        :aria-busy="changing && !failed && !yearError"
+      >
         <div v-if="yearError" role="alert" class="note warn">{{ yearError }}</div>
         <div v-else-if="failed" class="empty">
           暂时无法读取馆藏，请稍后重试。<Button outlined @click="load">重新加载</Button>
         </div>
+        <RequestState v-else-if="changing" label="馆藏检索结果" />
         <div v-else-if="!items.length" class="empty">
           <BookOpen />
-          <template v-if="loading">正在查找馆藏…</template>
-          <template v-else>
-            <strong>{{ route.query.id ? '找不到这条馆藏记录' : '没有匹配的图书' }}</strong>
-            <span v-if="!route.query.id">试试缩短关键词，或放宽分类、楼层和状态限制。</span>
-            <div class="actions">
-              <Button v-if="comparison" text @click="previous">返回检索结果</Button>
-              <Button v-else-if="form.exact && form.q" outlined @click="update({ exact: false })"
-                >改为模糊检索</Button
-              >
-              <Button
-                v-else-if="form.category || form.floor || form.state !== 'all'"
-                outlined
-                @click="update({ category: '', floor: '', state: 'all' })"
-                >仅保留关键词</Button
-              >
-              <Button text @click="clearFilter">查看全部馆藏</Button>
-            </div>
-          </template>
+          <strong>{{ route.query.id ? '找不到这条馆藏记录' : '没有匹配的图书' }}</strong>
+          <span v-if="!route.query.id">试试缩短关键词，或放宽分类、楼层和状态限制。</span>
+          <div class="actions">
+            <Button v-if="comparison" text @click="previous">返回检索结果</Button>
+            <Button v-else-if="form.exact && form.q" outlined @click="update({ exact: false })"
+              >改为模糊检索</Button
+            >
+            <Button
+              v-else-if="form.category || form.floor || form.state !== 'all'"
+              outlined
+              @click="update({ category: '', floor: '', state: 'all' })"
+              >仅保留关键词</Button
+            >
+            <Button text @click="clearFilter">查看全部馆藏</Button>
+          </div>
         </div>
         <div v-else class="book-grid" :class="{ 'book-list': list }" :aria-busy="loading">
           <article v-for="b in items" :key="b.id" class="book panel">
@@ -266,7 +291,13 @@ function done() {
             </div>
           </article>
         </div>
-        <PageBar v-if="!failed && !yearError" :page="page" :rows="18" :total="total" @update:page="go" />
+        <PageBar
+          v-if="ready || (paging && !failed)"
+          :page="page"
+          :rows="18"
+          :total="total"
+          @update:page="go"
+        />
       </section>
     </div>
   </div>
@@ -336,14 +367,14 @@ function done() {
         <b>{{ selected.available && !closed(selected) ? '在馆可借' : '暂不可借' }} · 手机自助借书</b>
         <span
           >按书架位置找到实体书并取出，扫描条码或 RFID
-          标签。演示环境没有真实标签数据，点击下方按钮模拟扫描。借阅成功后可直接带走，无需去前台。</span
+          标签。演示环境没有真实标签数据。模拟扫码后需再次确认，确认会写入借阅记录并扣减一册在架库存。</span
         >
         <small>也可到一层自助借还机，用校园卡或身份码验证后，将图书放入感应区。</small>
       </div>
       <div v-if="a.role === 'student'" class="actions">
         <Button
           :disabled="!selected.available || closed(selected) || a.pending"
-          @click="take(selected, false)"
+          @click="scan = selected.id"
           ><BookOpen />模拟扫码借阅</Button
         >
         <Button
@@ -363,6 +394,31 @@ function done() {
       <Button v-if="admin" @click="manage(selected)"><Boxes />分配位置与管理副本</Button>
     </div>
   </Dialog>
+  <Dialog
+    :visible="!!scan && selected?.id === scan"
+    modal
+    header="确认模拟借阅"
+    @update:visible="scan = undefined"
+    :style="{ width: 'min(420px,94vw)' }"
+  >
+    <div v-if="selected" class="form">
+      <h3>《{{ selected.title }}》</h3>
+      <small>{{ selected.id }} · {{ selected.author }} · {{ location(selected) }}</small>
+      <p>
+        确认后会在演示库中为 {{ a.user?.name }} 新增一条借阅记录，在架库存减少 1 册。请在 30 天内归还。
+      </p>
+      <p v-if="!selected.available || closed(selected)" class="note warn">当前已不可借，请重新选择。</p>
+    </div>
+    <template #footer>
+      <Button severity="secondary" outlined :disabled="a.pending" @click="scan = undefined">取消</Button>
+      <Button
+        :loading="a.pending"
+        :disabled="!ready || !selected?.available || closed(selected)"
+        @click="confirmScan"
+        >确认借阅</Button
+      >
+    </template>
+  </Dialog>
   <Machine
     v-if="machine"
     :id="machine.id"
@@ -374,6 +430,10 @@ function done() {
   <Manager v-if="manager" :book="managedBook" @close="done" />
 </template>
 <style scoped>
+.catalogue-results > :deep(.request-state) {
+  position: sticky;
+  top: 38%;
+}
 .catalogue {
   container: catalogue / inline-size;
   gap: 18px;

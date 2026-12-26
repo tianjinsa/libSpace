@@ -1,4 +1,4 @@
-import { levelOf, unloadTime, type Visit, type Traffic, type Ride } from '../../../packages/shared'
+import { levelOf, type Visit, type Traffic, type LiftCode } from '../../../packages/shared'
 import { change, type Context } from './context'
 import { byId } from '../../../packages/spatial'
 
@@ -14,7 +14,7 @@ export function visit(
   kind: Visit['kind'],
   offset = 0,
   via?: string,
-  options: { booking?: string; ride?: Ride; earliest?: number; gate?: string } = {},
+  options: { booking?: string; earliest?: number; gate?: string } = {},
 ) {
   const p = byId.get(target)
   if (!ctx.visits || !p || p.private || !ctx.w.simulation.running || ctx.w.emergency) return false
@@ -22,14 +22,11 @@ export function visit(
   const enabled = ctx.w.simulation.movement !== false
   if (!enabled && kind !== 'in') return false
   const at = ctx.now + offset,
-    { booking, ride, gate } = options
+    { booking, gate } = options
   const trip = 17600 + Math.max(0, levelOf(p.floor) - 1) * 4600 + (at % 6000)
-  const oneWay = ride ? ride.end + unloadTime + (kind === 'out' ? 10600 : 19700) : at + trip
-  const end = Math.max(
-    options.earliest ?? 0,
-    kind === 'break' ? at + 31000 : kind === 'visit' ? oneWay + 5500 + trip : oneWay,
-  )
-  ctx.visits.push({ target, kind, at, via, booking, ride, end, gate })
+  const returnTime = kind === 'visit' ? 5500 + trip : 0
+  const end = Math.max(options.earliest ?? 0, kind === 'break' ? at + 31000 : at + trip + returnTime)
+  ctx.visits.push({ target, kind, at, via, booking, end, gate, earliest: options.earliest, returnTime })
   if (enabled) change(ctx, 'traffic')
   return true
 }
@@ -40,6 +37,9 @@ export function incoming(now: number) {
       .map((v) => [v.booking!, v.end!]),
   )
 }
+export function hasPassengers(code: LiftCode, start: number) {
+  return recent.some((v) => v.ride?.code === code && v.ride.start === start)
+}
 export function walking(target: string, now: number) {
   return recent.some((v) => v.target === target && v.end! > now)
 }
@@ -49,7 +49,7 @@ export function committedLoad(now: number) {
 export function commitVisits(batch: NonNullable<Context['visits']>) {
   const now = Date.now()
   recent = recent.filter((v) => v.end! > now - (v.booking ? 90000 : 0))
-  for (const v of batch) recent.push({ ...v, seq: ++sequence })
+  for (const { earliest, returnTime, ...v } of batch) recent.push({ ...v, seq: ++sequence })
 }
 export function traffic(running: boolean, enabled: boolean, since?: number): Traffic {
   const at = Date.now(),

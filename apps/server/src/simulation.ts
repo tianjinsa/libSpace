@@ -1,12 +1,11 @@
 import { endDueShifts, refreshDuties } from './attendance'
 import { admitReaders } from './admissions'
-import { commitVisits, visit } from './traffic'
+import { commitVisits, hasPassengers, visit } from './traffic'
+import { assignRides } from './lifts'
 import {
   liftPose,
-  unloadTime,
-  levelOf,
-  liftDoorTime,
-  liftSettleTime,
+  liftFinish,
+  type Lift,
   day,
   minute,
   liftCodes,
@@ -16,7 +15,7 @@ import {
 } from '../../../packages/shared'
 import type { User, Loan, Task, World } from '../../../packages/shared'
 import { effects } from '../../../packages/algorithms'
-import { resources, pad, floors } from '../../../packages/spatial'
+import { resources, pad } from '../../../packages/spatial'
 import { transaction, world, exec, rows, one, Problem } from './db'
 import { availability, change } from './context'
 import type { Context, Topic } from './context'
@@ -103,75 +102,32 @@ function randomSource(w: World) {
     return s.seed / 4294967296
   }
 }
-// Each movement has a start and end time. Maps interpolate between snapshots,
-// including after a reload, without needing a WebSocket message for every frame.
-export async function advanceLifts(ctx: Context, random: () => number) {
-  const { w, now, c } = ctx
-  if (!w.simulation.running || w.emergency) return
-  const ready = liftCodes.filter((k) => {
-    const car = w.lifts[k]
-    return (car.trip ? car.trip.end + (car.people ? unloadTime : 0) : (car.nextAt ?? 0)) <= now
-  })
-  if (!ready.length) return
-  const state = await availability(c, w)
-  for (const code of ready) {
-    const car = w.lifts[code]
-    delete car.openingAt
-    const stops = floors.filter((f) => !effects(f.id + '-' + code, state).blocked)
-    if (!stops.length) {
-      car.nextAt = now + 7000
-      if (car.trip) {
-        car.floor = liftPose(car, now).floor
-        delete car.trip
-        car.direction = '停靠'
-        car.door = '关'
-        change(ctx, 'lifts')
-      }
-      continue
-    }
+function park(car: Lift, now: number) {
+  car.floor = liftPose(car, now).floor
+  car.people = 0
+  delete car.trip
+  delete car.nextAt
+  delete car.openingAt
+  car.direction = '停靠'
+  car.door = '关'
+}
+export function parkLifts(w: World, now: number) {
+  for (const code of liftCodes) park(w.lifts[code], now)
+}
+
+// Car snapshots are durable but the anonymous walking requests are not.
+// Never send an empty car to pick up a batch lost after a server restart.
+function advanceLifts(ctx: Context) {
+  for (const code of liftCodes) {
+    const car = ctx.w.lifts[code]
     if (car.trip) {
-      car.floor = car.trip.to
-      delete car.trip
-      car.nextAt = now + 2300 + Math.floor(random() * 2100)
-      car.direction = '停靠'
-      car.door = '开'
-      car.people = 0
-    } else {
-      const other = stops.filter((f) => f.id !== car.floor)
-      if (!other.length) continue
-      const lobby = other.find((f) => f.id === 'F01')
-      const publicStops = other.filter((f) => f.id >= 'F02' && f.id <= 'F07')
-      const choices = publicStops.length && random() < 0.9 ? publicStops : other
-      const to = lobby ? lobby.id : choices[Math.floor(random() * choices.length)].id
-      car.people = 0
-      const delta = levelOf(to) - levelOf(car.floor)
-      car.direction = delta > 0 ? '上行' : '下行'
-      car.door = '关'
-      const start = now + 200
-      car.trip = {
-        to,
-        start,
-        end:
-          start +
-          2 * (liftDoorTime + liftSettleTime) +
-          Math.round((1700 + Math.abs(delta) * 950) / Math.min(1.6, Math.sqrt(w.simulation.speed))),
-      }
-    }
+      if (ctx.now < liftFinish(car) && hasPassengers(code, car.trip.start)) continue
+    } else if (!car.people && car.door === '关' && !car.nextAt && !car.openingAt) continue
+    park(car, ctx.now)
     change(ctx, 'lifts')
   }
 }
-export function parkLifts(w: World, now: number) {
-  for (const code of liftCodes) {
-    const car = w.lifts[code]
-    car.floor = liftPose(car, now).floor
-    car.people = 0
-    delete car.trip
-    delete car.nextAt
-    delete car.openingAt
-    car.direction = '停靠'
-    car.door = '关'
-  }
-}
+
 /** One bounded scheduler. Speed changes event arrivals, never wall clock durations. */
 async function event(ctx: Context) {
   const { c, w, now } = ctx,
@@ -269,18 +225,8 @@ export async function configure(ctx: Context, config: Partial<World['simulation'
   s.nextPlan = 0
   s.nextArrival = 0
   s.nextTrip = 0
-  if (starting) {
-    await assignPending(ctx, true)
-    for (const [i, code] of liftCodes.entries()) {
-      const car = ctx.w.lifts[code]
-      car.people = 0
-      car.door = '开'
-      car.direction = '停靠'
-      car.openingAt = ctx.now + 200
-      car.nextAt = car.openingAt + liftDoorTime + 1100 + i * 1480
-    }
-  }
-  if (!s.running) parkLifts(ctx.w, ctx.now)
+  if (starting) await assignPending(ctx, true)
+  if (starting || !s.running) parkLifts(ctx.w, ctx.now)
   if (reset) {
     change(ctx, 'traffic')
   }
@@ -295,13 +241,14 @@ export async function persist(ctx: Context) {
     const status = await availability(c, w)
     for (const code of liftCodes) {
       const car = w.lifts[code]
-      if (!car.trip || ![car.floor, car.trip.to].some((f) => effects(f + '-' + code, status).blocked))
+      if (
+        !car.trip ||
+        ![car.trip.pickup?.floor ?? car.floor, car.trip.to].some(
+          (f) => effects(f + '-' + code, status).blocked,
+        )
+      )
         continue
-      car.floor = liftPose(car, ctx.now).floor
-      delete car.trip
-      car.direction = '停靠'
-      car.door = '关'
-      car.nextAt = ctx.now + 4200
+      park(car, ctx.now)
       change(ctx, 'lifts')
     }
   }
@@ -356,7 +303,7 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
         if (s.running) {
           if (process.memoryUsage().rss > 230 * 1024 * 1024) delay = Math.max(delay, 2500)
           const random = randomSource(w)
-          await advanceLifts(ctx, random)
+          advanceLifts(ctx)
           if (process.memoryUsage().rss < 230 * 1024 * 1024) await admitReaders(ctx, random)
           const committed = ctx.visits!.length
           await exec(c, 'SAVEPOINT simulation')
@@ -374,6 +321,16 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
             ctx.visits!.length = committed
             await exec(c, 'ROLLBACK TO SAVEPOINT simulation')
           }
+          // Allocate only after the event savepoint, to actual trips that
+          // survived rollback. Publish the lift clock and tickets together.
+          if (
+            s.movement !== false &&
+            !w.emergency &&
+            ctx.visits!.some((v) => v.kind !== 'break' && !v.target.startsWith('F01')) &&
+            liftCodes.some((code) => !w.lifts[code].trip) &&
+            assignRides(w.lifts, ctx.visits!, await availability(c, w))
+          )
+            change(ctx, 'lifts')
           change(ctx, 'sim')
         }
         await persist(ctx)

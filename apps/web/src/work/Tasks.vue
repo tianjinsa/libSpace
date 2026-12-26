@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, reactive } from 'vue'
+import { computed, ref, watch, reactive, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ClipboardList,
@@ -17,7 +17,19 @@ import {
   Check,
   BookOpen,
 } from 'lucide-vue-next'
-import { useApp, formatTime, nameOf, transitions, places, minute, skillFor } from '../store'
+import {
+  useApp,
+  formatTime,
+  nameOf,
+  transitions,
+  places,
+  minute,
+  day,
+  skillFor,
+  taskKinds,
+  taskOrders,
+  taskPageSize,
+} from '../store'
 import AttendancePanel from './AttendancePanel.vue'
 import { useWork, stoppedByShift } from './data'
 import type { Job } from './data'
@@ -25,13 +37,49 @@ import Report from '../map/Report.vue'
 import Photos from './Photos.vue'
 import PageBar from '../components/PageBar.vue'
 import TaskCreate from './TaskCreate.vue'
+import TaskHistory from './TaskHistory.vue'
+import RequestState from '../components/RequestState.vue'
+import ResultView from '../components/ResultView.vue'
+import { useListView, useResultArea } from '../components/resultView'
+import { useQuery } from '../components/useQuery'
 const a = useApp(),
   r = useRoute(),
   router = useRouter(),
   admin = computed(() => a.role === 'admin')
-const tab = ref('进行中'),
-  tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
-const q = ref(String(r.query.floor || '')),
+type TaskDraft = {
+  owner: string
+  role: string
+  tab: string
+  q: string
+  origin: string
+  kind: string
+  after: string
+  before: string
+  order: string
+  page: number
+  current: string
+  list: boolean
+  scroll: number
+  detailScroll: number
+}
+const saved: TaskDraft | undefined = history.state?.taskDraft
+const draft = saved && saved.owner === a.user?.id && saved.role === a.role ? saved : undefined
+const restoring = ref(!!draft)
+const tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
+const tab = ref(draft?.tab ?? (r.query.id ? '全部' : '进行中'))
+const completed = computed(() => tab.value === '已完成')
+const historyList = useListView('history')
+if (draft) historyList.value = draft.list
+const kind = ref(draft?.kind ?? ''),
+  after = ref(draft?.after ?? ''),
+  before = ref(draft?.before ?? ''),
+  order = ref(draft?.order ?? 'latest')
+const orders = Object.entries(taskOrders).map(([id, label]) => ({ id, label }))
+const kinds = ['全部类型', ...taskKinds].map((label, i) => ({ id: i ? label : '', label }))
+const invalidRange = computed(
+  () => completed.value && !!after.value && !!before.value && after.value > before.value,
+)
+const q = ref(draft?.q ?? String(r.query.id || r.query.floor || '')),
   targetReport = ref(''),
   showCreate = ref(false),
   current = ref(''),
@@ -44,20 +92,45 @@ const q = ref(String(r.query.floor || '')),
   message = ref(''),
   resolved = ref(true)
 const byPlace = (id: string) => places.some((p) => p.id === id)
-const origin = ref('全部来源')
-const page = ref(1),
+const origin = ref(draft?.origin ?? '全部来源')
+const page = ref(draft?.page ?? 1),
   opened = ref(false)
-watch([origin, tab, q], () => (page.value = 1))
-const { info, loading, me, name, stock } = useWork(() => {
-  const params = new URLSearchParams({
-    state: tab.value,
-    page: String(page.value),
-    q: q.value.slice(0, 120),
-  })
-  if (origin.value !== '全部来源') params.set('source', origin.value === '仿真业务' ? 'sim' : 'human')
-  if (opened.value && current.value) params.set('focus', current.value)
-  return params.toString()
+const rows = computed(() => taskPageSize(tab.value))
+const pagingTotal = ref(0)
+watch([origin, tab, q, kind, after, before, order], () => {
+  page.value = 1
+  pagingTotal.value = 0
 })
+const { info, loading, failed, load, me, name, stock } = useWork(
+  () => {
+    if (invalidRange.value) return ''
+    const params = new URLSearchParams({
+      state: tab.value,
+      page: String(page.value),
+      q: q.value.slice(0, 120),
+    })
+    if (origin.value !== '全部来源') params.set('source', origin.value === '仿真业务' ? 'sim' : 'human')
+    if (completed.value) {
+      params.set('order', order.value)
+      if (kind.value) params.set('kind', kind.value)
+      if (after.value) params.set('from', String(Date.parse(after.value + 'T00:00:00+08:00')))
+      if (before.value) params.set('until', String(Date.parse(before.value + 'T00:00:00+08:00') + day))
+    }
+    return params.toString()
+  },
+  undefined,
+  () => (opened.value ? current.value : restoring.value ? draft!.current : ''),
+)
+function resetHistory() {
+  kind.value = after.value = before.value = q.value = ''
+  order.value = 'latest'
+  origin.value = '全部来源'
+}
+useResultArea('results', () => loading.value)
+function flip(n: number) {
+  if (!loading.value) pagingTotal.value = info.value.total
+  page.value = n
+}
 const tasks = computed(() => info.value.tasks)
 const workersFor = (kind: string) =>
   info.value.workers.filter((w) => !w.bot && w.skills.split(',').includes(skillFor(kind)))
@@ -132,13 +205,32 @@ watch(
 watch(
   () => r.query.id,
   (id) => {
-    if (id) {
+    if (id && a.page === 'tasks') {
       tab.value = '全部'
       q.value = String(id)
     }
   },
-  { immediate: true },
 )
+function locateTask(id: string) {
+  const taskDraft: TaskDraft = {
+    owner: a.user!.id,
+    role: a.role,
+    tab: tab.value,
+    origin: origin.value,
+    q: q.value,
+    kind: kind.value,
+    after: after.value,
+    before: before.value,
+    order: order.value,
+    page: page.value,
+    current: current.value,
+    list: historyList.value,
+    scroll: document.querySelector('.page')?.scrollTop ?? 0,
+    detailScroll: document.querySelector('.work-dialog .p-dialog-content')?.scrollTop ?? 0,
+  }
+  history.replaceState({ ...history.state, taskDraft }, '')
+  void a.locate(id, true)
+}
 function taskCreated() {
   tab.value = '进行中'
   origin.value = '全部来源'
@@ -195,10 +287,24 @@ async function assign(t: Job, cancel = false) {
     hide()
 }
 watch(
-  () => info.value.total,
-  (n) => {
-    if (!loading.value && n <= (page.value - 1) * 24) page.value = Math.max(1, Math.ceil(n / 24))
+  [loading, failed, () => info.value.total],
+  async ([busy, error, total]) => {
+    if (busy || error || invalidRange.value) return
+    const last = Math.max(1, Math.ceil(total / rows.value))
+    if (page.value > last) {
+      page.value = last
+      return
+    }
+    if (draft && restoring.value) {
+      restoring.value = false
+      const selected = tasks.value.find((t) => t.id === draft.current) ?? info.value.focused
+      if (selected) view(selected)
+      else a.say('该任务已移交或无法查看', true)
+      await nextTick()
+      document.querySelector('.page')?.scrollTo(0, draft.scroll)
+    }
   },
+  { flush: 'post' },
 )
 const recent = computed(() => {
   const t = previous.value
@@ -215,43 +321,58 @@ function operationText(t: Job) {
         ? '目标分配容量'
         : '实际完成数量'
 }
-const shipments = ref<{ location: string; qty: number }[]>([])
-const histories = ref<
-  { actor: string; action: string; created: number; version: number; undone: number; handoff?: string }[]
->([])
-watch(
-  () => [opened.value, current.value, task.value?.version],
-  async () => {
-    if (!opened.value || !task.value) return
-    const id = current.value
-    histories.value = []
-    shipments.value = []
-    try {
-      const d = await a.api<{ history: typeof histories.value; shipments: typeof shipments.value }>(
-        'details?id=' + id,
-      )
-      if (id === current.value) {
-        histories.value = d.history
-        shipments.value = d.shipments
-      }
-    } catch (e) {
-      a.error(e)
-    }
-  },
+type Details = {
+  shipments: { location: string; qty: number }[]
+  history: {
+    actor: string
+    action: string
+    created: number
+    version: number
+    undone: number
+    handoff?: string
+  }[]
+  photos: { id: string }[]
+}
+const {
+  data: details,
+  failed: detailsFailed,
+  load: reloadDetails,
+} = useQuery<Details>(
+  () => (opened.value && task.value ? 'details?id=' + encodeURIComponent(task.value.id) : ''),
+  () => task.value?.version ?? 0,
 )
+let scrollDetail = draft?.detailScroll ?? 0
+function restoreDetail() {
+  if (scrollDetail && details.value) {
+    const content = document.querySelector('.work-dialog .p-dialog-content')
+    if (content) {
+      content.scrollTop = scrollDetail
+      scrollDetail = 0
+    }
+  }
+}
+watch(details, restoreDetail, { flush: 'post' })
+watch(opened, (open) => {
+  if (!open) {
+    scrollDetail = 0
+    if (history.state?.taskDraft) history.replaceState({ ...history.state, taskDraft: null }, '')
+  }
+})
 </script>
 <template>
-  <section class="content jobs paged" :class="{ narrow: !admin }">
+  <section class="content jobs paged" :class="{ narrow: !admin && !completed }">
     <div class="section-head">
       <div>
         <h1>{{ admin ? '后勤任务' : '我的任务' }}</h1>
         <p>
           {{
-            admin
-              ? '管理全馆派单、转派与执行记录。'
-              : activeTask
-                ? '当前正在处理 ' + activeTask.target + ' 的' + activeTask.kind + '任务。'
-                : '按优先级与更新时间查看待办。'
+            completed
+              ? '按完成时间查找任务，可查看工作报告、执行记录和位置。'
+              : admin
+                ? '管理全馆派单、转派与执行记录。'
+                : activeTask
+                  ? '当前正在处理 ' + activeTask.target + ' 的' + activeTask.kind + '任务。'
+                  : '按优先级与更新时间查看待办。'
           }}
         </p>
       </div>
@@ -273,100 +394,152 @@ watch(
       <span>{{ recent.target }} · 已{{ recent.lastAction }}</span>
       <Button size="small" text :disabled="a.pending" @click="rollback(recent)"><Undo2 />撤回</Button>
     </div>
-    <div class="row wrap">
+    <div class="row wrap job-search">
       <div class="search grow">
         <Search /><InputText
           v-model="q"
           type="search"
           maxlength="120"
-          placeholder="搜索任务、位置编号、工作人员"
+          placeholder="搜索任务、位置编号、负责人或报告"
           aria-label="任务搜索"
         />
       </div>
       <Select
-        v-if="admin"
+        v-if="admin || completed || origin !== '全部来源'"
         v-model="origin"
         :options="['全部来源', '人工业务', '仿真业务']"
         aria-label="任务来源"
       />
+      <ResultView v-if="completed" v-model="historyList" />
     </div>
     <div class="tabs">
       <button v-for="t in tabs" :key="t" :class="{ active: tab === t }" @click="tab = t">
-        {{ t }} <span v-if="t === '待接收'">{{ info.waiting }}</span><span
-          v-if="t === '等待转派' && info.transfers"
-          >{{ info.transfers }}</span
-        >
+        {{ t }}
+        <span v-if="t === '待接收' && !loading && !failed && !invalidRange">{{
+          info.waiting
+        }}</span><span v-if="t === '等待转派' && info.transfers">{{ info.transfers }}</span>
       </button>
     </div>
-    <div v-if="!loading && !tasks.length" class="empty">
-      <ClipboardList />此处暂无任务<Button v-if="q" text @click="q = ''">清除筛选</Button>
-    </div>
-    <div class="task-grid" :class="{ wide: admin }">
-      <article
-        v-for="t in tasks"
-        :key="t.id"
-        class="panel task-card"
-        :class="{ running: t.status === '执行中' }"
+    <div v-if="completed" class="history-tools">
+      <Select
+        v-model="kind"
+        placeholder="全部类型"
+        :options="kinds"
+        option-label="label"
+        option-value="id"
+        aria-label="任务类型"
+      />
+      <div class="date-pair">
+        <label
+          >完成日期<input
+            v-model="after"
+            aria-label="完成起日"
+            type="date"
+            min="1970-01-02"
+            max="9999-12-31"
+        /></label>
+        <span>至</span>
+        <input v-model="before" aria-label="完成止日" type="date" min="1970-01-02" max="9999-12-31" />
+      </div>
+      <Select
+        v-model="order"
+        :options="orders"
+        option-label="label"
+        option-value="id"
+        aria-label="任务排序"
+      />
+      <Button text size="small" @click="resetHistory">重置</Button>
+      <small v-if="!loading && !failed && !invalidRange" class="history-count"
+        >{{ info.total.toLocaleString() }} 条 · 北京时间</small
       >
-        <div class="between">
-          <div class="row gap6">
-            <Tag
-              :value="t.status"
-              :severity="
-                t.status === '已完成'
-                  ? 'success'
-                  : t.status.startsWith('等待')
-                    ? 'warn'
-                    : t.status === '执行中'
-                      ? 'info'
-                      : 'secondary'
-              "
-            />
-            <small v-if="t.simulated" class="muted">仿真</small>
-            <small v-if="t.priority === 3" class="bad bold">紧急</small
-            ><small v-else>{{ t.priority === 2 ? '普通' : '低优先' }}</small>
-          </div>
-          <small v-if="admin" class="row gap6"><UserRound />{{ name(t.assignee) }}</small>
-          <small v-else>{{ formatTime(t.changed) }}</small>
-        </div>
-        <button class="job-title" @click="view(t)">
-          <div class="grow">
-            <h3>{{ t.kind }} · {{ t.target }}</h3>
-            <p>{{ t.detail }}</p>
-            <p v-if="stoppedByShift(t)" class="warning">因{{ stoppedByShift(t) }}暂停 · 进度已保留</p>
-            <p v-if="t.handoff" class="warning">转派原因 · {{ t.handoff }}</p>
-          </div>
-          <ChevronRight />
-        </button>
-        <div class="row wrap muted task-loc">
-          <MapPin />{{ nameOf(t.target) }} <span class="grow"></span><Clock3 /><span
-            :class="{ bad: a.now > t.due && !['已完成', '已取消'].includes(t.status) }"
-            >{{ formatTime(t.due) }} 前</span
-          >
-        </div>
-        <div class="actions">
-          <Button v-if="!admin && main(t)" :disabled="a.pending || !canWork" @click="run(t, main(t))"
-            ><Play v-if="['开始', '继续'].includes(main(t))" /><Check v-else />{{ main(t) }}</Button
-          >
-          <Button
-            v-if="!admin && t.status === '执行中'"
-            outlined
-            severity="secondary"
-            :disabled="a.pending"
-            @click="run(t, '暂停')"
-            ><Pause />暂停</Button
-          >
-          <Button v-if="!admin && canUndo(t)" text :disabled="a.pending" @click="rollback(t)"
-            ><Undo2 />撤回</Button
-          >
-          <span class="grow"></span
-          ><Button outlined severity="secondary" @click="view(t)">{{
-            admin ? '查看与调度' : '详情'
-          }}</Button>
-        </div>
-      </article>
     </div>
-    <PageBar v-model:page="page" :rows="24" :total="info.total" />
+    <div ref="results" class="task-results" :aria-busy="loading">
+      <div v-if="invalidRange" class="note warn" role="alert">完成起日不能晚于止日。</div>
+      <RequestState v-else-if="loading || failed" label="任务列表" :failed="failed" @retry="load" />
+      <div v-else-if="!tasks.length" class="empty">
+        <ClipboardList />此处暂无任务<Button v-if="q || completed" text @click="resetHistory"
+          >清除筛选</Button
+        >
+      </div>
+      <TaskHistory v-else-if="completed && historyList" :jobs="tasks" :name="name" @view="view" />
+      <div v-else class="task-grid" :class="{ wide: admin }">
+        <article
+          v-for="t in tasks"
+          :key="t.id"
+          class="panel task-card"
+          :class="{ running: t.status === '执行中' }"
+        >
+          <div class="between">
+            <div class="row gap6">
+              <Tag
+                :value="t.status"
+                :severity="
+                  t.status === '已完成'
+                    ? 'success'
+                    : t.status.startsWith('等待')
+                      ? 'warn'
+                      : t.status === '执行中'
+                        ? 'info'
+                        : 'secondary'
+                "
+              />
+              <small v-if="t.simulated" class="muted">仿真</small>
+              <small v-if="t.priority === 3" class="bad bold">紧急</small
+              ><small v-else>{{ t.priority === 2 ? '普通' : '低优先' }}</small>
+            </div>
+            <small v-if="admin" class="row gap6"><UserRound />{{ name(t.assignee) }}</small>
+            <small v-else-if="!completed">{{ formatTime(t.changed) }}</small>
+            <small v-else>{{ name(t.assignee) }}</small>
+          </div>
+          <button class="job-title" @click="view(t)">
+            <div class="grow">
+              <h3>{{ t.kind }} · {{ t.target }}</h3>
+              <p>{{ t.detail }}</p>
+              <p v-if="stoppedByShift(t)" class="warning">因{{ stoppedByShift(t) }}暂停 · 进度已保留</p>
+              <p v-if="t.handoff" class="warning">转派原因 · {{ t.handoff }}</p>
+            </div>
+            <ChevronRight />
+          </button>
+          <div class="row wrap muted task-loc">
+            <MapPin />{{ nameOf(t.target) }} <span class="grow"></span><Clock3 /><span
+              :class="{ bad: a.now > t.due && !['已完成', '已取消'].includes(t.status) }"
+              >{{
+                t.status === '已完成'
+                  ? '完成 ' + formatTime(t.completedAt ?? t.changed)
+                  : '截止 ' + formatTime(t.due)
+              }}</span
+            >
+          </div>
+          <div class="actions">
+            <Button v-if="!admin && main(t)" :disabled="a.pending || !canWork" @click="run(t, main(t))"
+              ><Play v-if="['开始', '继续'].includes(main(t))" /><Check v-else />{{ main(t) }}</Button
+            >
+            <Button
+              v-if="!admin && t.status === '执行中'"
+              outlined
+              severity="secondary"
+              :disabled="a.pending"
+              @click="run(t, '暂停')"
+              ><Pause />暂停</Button
+            >
+            <Button v-if="!admin && canUndo(t)" text :disabled="a.pending" @click="rollback(t)"
+              ><Undo2 />撤回</Button
+            >
+            <span class="grow"></span
+            ><Button outlined severity="secondary" @click="view(t)">{{
+              ['已完成', '已取消'].includes(t.status) ? '查看详情' : admin ? '查看与调度' : '详情'
+            }}</Button>
+          </div>
+        </article>
+      </div>
+      <PageBar
+        v-if="!failed && !invalidRange"
+        :page="page"
+        :rows="rows"
+        :total="loading ? pagingTotal : info.total"
+        @update:page="flip"
+      />
+    </div>
   </section>
   <TaskCreate
     v-if="showCreate && admin"
@@ -374,8 +547,16 @@ watch(
     @close="closeNew"
     @created="taskCreated"
   />
-  <Dialog v-model:visible="opened" modal :header="operation || '任务详情'" class="work-dialog">
-    <div v-if="task" class="form">
+  <Dialog
+    v-model:visible="opened"
+    modal
+    :header="operation || '任务详情'"
+    class="work-dialog"
+    @show="restoreDetail"
+  >
+    <RequestState v-if="!task && (loading || failed)" label="任务详情" :failed="failed" @retry="load" />
+    <p v-else-if="!task" class="note warn">此任务已移交或无法查看。</p>
+    <div v-else class="form">
       <div class="between">
         <h2>{{ task.kind }} · {{ task.target }}</h2>
         <Tag :value="task.status" />
@@ -435,7 +616,8 @@ watch(
             rows="4"
             placeholder="原因、处理方式、实际结果与异常情况"
         /></label>
-        <Photos :id="task.id" />
+        <RequestState v-if="!details" label="工作照片" :failed="detailsFailed" @retry="reloadDetails" />
+        <Photos v-else :id="task.id" :files="details.photos" @uploaded="reloadDetails" />
         <Button :disabled="!message.trim()" :loading="a.pending" @click="run(task, operation, true)">{{
           operation === '完成' ? '提交实际结果' : '通知主管并等待协助'
         }}</Button>
@@ -471,16 +653,19 @@ watch(
             >负责人 {{ name(task.assignee) }} · 工作量 {{ task.weight }} 点 · 计划
             {{ task.planned }}</small
           >
-          <small>创建 {{ formatTime(task.created) }} · 截止 {{ formatTime(task.due) }}</small>
+          <b v-if="task.status === '已完成'" class="good"
+            >完成时间 {{ formatTime(task.completedAt ?? task.changed) }}</b
+          >
+          <small>创建 {{ formatTime(task.created) }} · 截止时间 {{ formatTime(task.due) }}</small>
           <small v-if="task.copyId">副本 {{ task.copyId }}</small>
           <small>任务编号 {{ task.id }}</small>
-          <div v-for="lot in shipments" :key="lot.location" class="between">
+          <div v-for="lot in details?.shipments" :key="lot.location" class="between">
             <span>取书处 {{ lot.location }} · {{ lot.qty }} 册</span>
-            <Button size="small" text @click="a.locate(lot.location, true)">查看路线</Button>
+            <Button size="small" text @click="locateTask(lot.location)">查看路线</Button>
           </div>
         </div>
         <div class="actions">
-          <Button v-if="byPlace(task.target)" outlined @click="a.locate(task.target, true)"
+          <Button v-if="byPlace(task.target)" outlined @click="locateTask(task.target)"
             ><Route />位置与路线</Button
           >
           <Button
@@ -508,7 +693,13 @@ watch(
             <RouterLink :to="a.link('supplies')">查看</RouterLink>
           </div>
         </div>
-        <Photos :id="task.id" :readonly="admin || ['已完成', '已取消'].includes(task.status)" />
+        <Photos
+          v-if="details"
+          :id="task.id"
+          :files="details.photos"
+          @uploaded="reloadDetails"
+          :readonly="admin || ['已完成', '已取消'].includes(task.status)"
+        />
         <template v-if="admin && !['已完成', '已取消'].includes(task.status)">
           <label
             >分配或转派<Select
@@ -541,9 +732,10 @@ watch(
             ><Undo2 />撤回{{ task.lastAction }}</Button
           >
         </div>
-        <div v-if="histories.length" class="stack gap6">
+        <RequestState v-if="!details" label="执行记录" :failed="detailsFailed" @retry="reloadDetails" />
+        <div v-else-if="details.history.length" class="stack gap6">
           <h3>执行记录</h3>
-          <small v-for="h in histories" :key="h.version"
+          <small v-for="h in details.history" :key="h.version"
             >{{ formatTime(h.created) }} · {{ name(h.actor) }} · {{ h.action
             }}{{ h.undone ? '（已撤回）' : ''
             }}{{ h.handoff && !h.undone ? ' · ' + h.handoff : '' }}</small
@@ -555,6 +747,84 @@ watch(
   <Report v-model="targetReport" />
 </template>
 <style scoped>
+.history-tools,
+.date-pair,
+.date-pair label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.history-tools {
+  flex-wrap: wrap;
+}
+.date-pair label {
+  flex-direction: row;
+}
+.history-tools > .p-select:first-child {
+  min-width: 106px;
+}
+.date-pair input {
+  color: #334155;
+  font: inherit;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: white;
+  padding: 7px 9px;
+  min-width: 0;
+  height: 38px;
+}
+.date-pair input:focus-visible {
+  outline: 2px solid var(--primary);
+}
+.history-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.task-results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.task-results > :deep(.request-state) {
+  position: sticky;
+  top: 38%;
+}
+@media (max-width: 610px) {
+  .job-search .search {
+    flex-basis: 100%;
+  }
+  .job-search {
+    justify-content: space-between;
+  }
+  .history-tools > .p-select:first-child {
+    min-width: 0;
+  }
+  .date-pair {
+    order: 1;
+    width: 100%;
+    gap: 6px;
+  }
+  .date-pair label {
+    display: contents;
+  }
+  .date-pair input {
+    flex: 1;
+    width: 0;
+    padding-inline: 4px;
+  }
+  .history-tools {
+    gap: 8px;
+  }
+  .history-tools :deep(.p-select-label) {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .history-tools .history-count {
+    order: 2;
+  }
+}
 .workload {
   gap: 6px;
   font-size: 13px;

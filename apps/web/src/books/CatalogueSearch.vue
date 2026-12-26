@@ -9,6 +9,7 @@ const props = defineProps<{
   total: number
   editions: number
   loading: boolean
+  ready: boolean
   deep: boolean
 }>()
 const emit = defineEmits<{ toggle: []; update: [Partial<SearchForm>]; clear: []; search: [] }>()
@@ -147,7 +148,7 @@ const categories = computed(() => choices('category')),
         >
           <template #option="{ option }"
             ><span class="facet-row"
-              >{{ option.label }}<small>{{ option.n }} 版</small></span
+              >{{ option.label }}<small v-if="ready">{{ option.n }} 版</small></span
             ></template
           >
         </Select>
@@ -162,7 +163,7 @@ const categories = computed(() => choices('category')),
         >
           <template #option="{ option }"
             ><span class="facet-row"
-              >{{ option.label }}<small>{{ option.n }} 版</small></span
+              >{{ option.label }}<small v-if="ready">{{ option.n }} 版</small></span
             ></template
           >
         </Select>
@@ -231,12 +232,14 @@ const categories = computed(() => choices('category')),
     <div class="summary" role="status">
       <template v-if="deep"><button class="plain" @click="emit('clear')">查看全部馆藏</button></template>
       <template v-else>
-        <span v-if="form.grouped"
-          ><strong>{{ total.toLocaleString() }}</strong> 个书名</span
-        >
-        <span
-          ><strong>{{ (form.grouped ? editions : total).toLocaleString() }}</strong> 个版本</span
-        >
+        <template v-if="ready">
+          <span v-if="form.grouped"
+            ><strong>{{ total.toLocaleString() }}</strong> 个书名</span
+          >
+          <span
+            ><strong>{{ (form.grouped ? editions : total).toLocaleString() }}</strong> 个版本</span
+          >
+        </template>
         <small class="refreshing" :class="{ pending: loading }" aria-live="polite">{{
           loading ? '检索中…' : ''
         }}</small>

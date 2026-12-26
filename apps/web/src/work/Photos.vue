@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount, watch } from 'vue'
+import RequestState from '../components/RequestState.vue'
 import { Camera } from 'lucide-vue-next'
 import FileUpload from 'primevue/fileupload'
 import { useApp } from '../store'
-const props = defineProps<{ id: string; readonly?: boolean }>()
+const props = defineProps<{ id: string; readonly?: boolean; files: { id: string }[] }>()
+const emit = defineEmits<{ uploaded: [] }>()
+const loading = ref(false),
+  failed = ref(false)
 const a = useApp(),
   photos = ref<string[]>([]),
   preview = ref(''),
@@ -16,18 +20,21 @@ function clear() {
 async function load() {
   const n = ++seq
   clear()
+  loading.value = !!props.files.length
+  failed.value = false
   try {
-    const list = await a.api<{ photos: { id: string }[] }>('details?id=' + props.id)
-    for (const f of list.photos) {
+    for (const f of props.files) {
       const blob = await a.api<Blob>('photo/' + f.id)
       if (n !== seq) return
       photos.value.push(URL.createObjectURL(blob))
     }
   } catch (e) {
-    a.error(e)
+    if (n === seq) failed.value = true
+  } finally {
+    if (n === seq) loading.value = false
   }
 }
-watch(() => props.id, load, { immediate: true })
+watch(() => [props.id, ...props.files.map((f) => f.id)].join(','), load, { immediate: true })
 onBeforeUnmount(() => {
   seq++
   clear()
@@ -50,7 +57,7 @@ async function upload(event: { files: File | File[] }) {
     const body = new FormData()
     body.append('photo', data, 'photo.jpg')
     await a.api('photo/' + props.id, body)
-    await load()
+    emit('uploaded')
     a.say('照片已上传')
   } catch (e) {
     a.error(e)
@@ -62,15 +69,16 @@ async function upload(event: { files: File | File[] }) {
 <template>
   <div class="stack gap10">
     <div class="between">
-      <b>工作照片 · {{ photos.length }} / 6</b><small>选填</small>
+      <b>工作照片 · {{ files.length }} / 6</b><small v-if="!readonly">选填</small>
     </div>
-    <div v-if="photos.length" class="actions">
+    <RequestState v-if="loading || failed" label="工作照片" :failed="failed" @retry="load" />
+    <div v-else-if="photos.length" class="actions">
       <button v-for="src in photos" :key="src" class="thumb" @click="preview = src">
         <img :src="src" alt="查看任务照片" />
       </button>
     </div>
     <FileUpload
-      v-if="!readonly && photos.length < 6"
+      v-if="!readonly && files.length < 6"
       mode="basic"
       name="photo"
       accept="image/jpeg,image/png,image/webp"

@@ -157,7 +157,15 @@ export function makeActors(material: T.Material, cube: T.BufferGeometry, sphere:
       piece(q.x + c * u + s * v, y + h, q.y + c * v - s * u, ww, hh, dd, paint, yaw, false, 0, p)
     const door = car.open
     const opening = w * 0.49
-    const light = car.disabled ? '#b8cddd' : door > 0.02 ? '#73f6d2' : car.docked ? '#f2d58a' : '#b8cddd'
+    const light = car.disabled
+      ? '#b8cddd'
+      : car.call === p.floor
+        ? '#ffaf32'
+        : door > 0.02
+          ? '#73f6d2'
+          : car.docked
+            ? '#f2d58a'
+            : '#b8cddd'
     // Landing hardware is fixed to the floor, independently of the car.
     const hall = (u: number, v: number, h: number, ww: number, hh: number, dd: number, paint: string) =>
       block(u, depth / 2 + v, h - y, ww, hh, dd, paint)

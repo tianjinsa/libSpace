@@ -71,6 +71,8 @@ export function useCatalogue() {
     facets = ref<BookFacet[]>([]),
     total = ref(0),
     selected = ref<Book>(),
+    changing = ref(true),
+    paging = ref(false),
     loading = ref(false),
     failed = ref(false)
   const yearError = computed(() => {
@@ -101,7 +103,8 @@ export function useCatalogue() {
           : '暂不可借'
   let seq = 0,
     timer: number | undefined,
-    opened = false
+    opened = false,
+    queued = false
   let restoreScroll = draft?.scroll,
     restoreBook = draft?.selected
   async function load() {
@@ -110,6 +113,7 @@ export function useCatalogue() {
       loading.value = false
       return
     }
+    failed.value = false
     loading.value = true
     try {
       const id = route.query.id
@@ -144,6 +148,8 @@ export function useCatalogue() {
         void load()
         return
       }
+      changing.value = false
+      paging.value = false
       items.value = data.items
       total.value = data.total
       if (data.facets) facets.value = data.facets
@@ -166,12 +172,23 @@ export function useCatalogue() {
         a.error(e)
       }
     } finally {
-      if (request === seq) loading.value = false
+      if (request === seq) {
+        loading.value = false
+        if (queued) {
+          queued = false
+          void load()
+        }
+      }
     }
   }
   function stop() {
     clearTimeout(timer)
     timer = undefined
+    queued = false
+    paging.value = false
+    changing.value = true
+    failed.value = false
+    loading.value = true
     seq++
   }
   function search() {
@@ -204,8 +221,9 @@ export function useCatalogue() {
   function clearFilter() {
     update(defaults())
   }
-  function go(n: number) {
+  function go(n: number, sameResults = true) {
     stop()
+    paging.value = sameResults
     page.value = n
     void load()
   }
@@ -213,14 +231,14 @@ export function useCatalogue() {
     comparison.value = { title: book.title, previousPage: page.value, previousScroll: scrollTop() }
     selected.value = undefined
     scrollTo(0)
-    go(1)
+    go(1, false)
   }
   function previous() {
     const previous = comparison.value
     if (!previous) return
     comparison.value = undefined
     restoreScroll = previous.previousScroll
-    go(previous.previousPage)
+    go(previous.previousPage, false)
   }
   function locate(book: Book, showRoute = false) {
     if (!book.shelf) return
@@ -249,7 +267,9 @@ export function useCatalogue() {
   watch(
     () => a.stamp('books', 'map'),
     () => {
-      if (timer === undefined) void load()
+      if (timer !== undefined) return
+      if (loading.value) queued = true
+      else void load()
     },
   )
   onBeforeUnmount(stop)
@@ -265,6 +285,8 @@ export function useCatalogue() {
     editionCount,
     total,
     grouped,
+    changing,
+    paging,
     loading,
     failed,
     pickupClosed,

@@ -13,6 +13,7 @@ import {
   Monitor,
 } from 'lucide-vue-next'
 import Toast from 'primevue/toast'
+import RequestState from './components/RequestState.vue'
 import Drawer from 'primevue/drawer'
 import { useApp, roles, formatTime } from './store'
 import { label, navigation, pages } from './router'
@@ -35,15 +36,15 @@ watch(
     pass.value = ''
     news.value = false
     lastSeen.value = ''
-    if (a.logged) void a.refresh()
   },
   { immediate: true },
 )
 watch(
-  () => a.page,
+  [() => a.role, () => a.page],
   () => {
-    if (a.logged) void a.refresh()
+    if (a.logged) a.enterPage()
   },
+  { immediate: true },
 )
 watch(
   () => route.fullPath,
@@ -165,8 +166,7 @@ onBeforeUnmount(() => {
           <Bell /><i v-if="newest && newest !== lastSeen"></i>
         </button>
         <div v-if="a.user" class="row account">
-          <span class="avatar">{{ a.user.name.slice(0, 1) }}</span
-          ><b>{{ a.user.name }}</b
+          <span class="avatar">{{ a.user.name.slice(0, 1) }}</span><b>{{ a.user.name }}</b
           ><button class="plain" aria-label="退出登录" @click="a.logout"><LogOut /></button>
         </div>
         <RouterLink v-else to="/student" class="plain" aria-label="切换终端"><Monitor /></RouterLink>
@@ -183,20 +183,36 @@ onBeforeUnmount(() => {
         "
         ><ShieldAlert />模拟应急 · {{ emergency.text }}<ChevronRight
       /></RouterLink>
-      <div class="page" :class="{ mapPage: map }"><RouterView :key="a.role" /></div>
+      <div class="page" :class="{ mapPage: map }">
+        <RequestState
+          v-if="!a.pageReady"
+          :label="map ? '楼层与实时状态' : a.page === 'study' ? '预约时段' : '服务状态'"
+          :failed="a.overviewFailed"
+          @retry="a.retryOverview"
+        />
+        <RouterView v-else :key="a.role" />
+      </div>
     </div>
   </div>
   <Drawer v-model:visible="news" header="消息与公告" position="right" class="wide-drawer">
-    <div v-for="n in a.state.notices" :key="n.id" class="notice">
-      <div class="between">
-        <Tag
-          :value="n.recipient ? '个人通知' : '全馆公告'"
-          :severity="n.recipient ? 'info' : 'secondary'"
-        /><small>{{ formatTime(n.created) }}</small>
+    <RequestState
+      v-if="!a.ready.includes('news')"
+      label="通知"
+      :failed="a.overviewFailed"
+      @retry="a.retryOverview"
+    />
+    <template v-else>
+      <div v-for="n in a.state.notices" :key="n.id" class="notice">
+        <div class="between">
+          <Tag
+            :value="n.recipient ? '个人通知' : '全馆公告'"
+            :severity="n.recipient ? 'info' : 'secondary'"
+          /><small>{{ formatTime(n.created) }}</small>
+        </div>
+        <p>{{ n.body }}</p>
       </div>
-      <p>{{ n.body }}</p>
-    </div>
-    <p v-if="!a.state.notices.length">暂无消息</p>
+      <p v-if="!a.state.notices.length">暂无消息</p>
+    </template>
   </Drawer>
   <Drawer v-model:visible="menu" header="运营中心"
     ><nav class="mobile-menu">

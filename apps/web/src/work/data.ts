@@ -1,4 +1,5 @@
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
+import { useQuery } from '../components/useQuery'
 import { useApp } from '../store'
 import type { User, Task, Claim, Supply } from '../store'
 export type Worker = User & {
@@ -10,7 +11,12 @@ export type Worker = User & {
   untilAt: number | null
   endMinute: number
 }
-export type Job = Task & { lastActor?: string; lastTime?: number; handoff?: string }
+export type Job = Task & {
+  completedAt?: number | null
+  lastActor?: string
+  lastTime?: number
+  handoff?: string
+}
 export type Movement = {
   id: string
   kind: string
@@ -31,62 +37,39 @@ export type WorkData = {
   workers: Worker[]
   movements: Movement[]
 }
-export function useWork(query?: () => string, view?: 'team') {
-  const a = useApp(),
-    info = ref<WorkData>({
-      tasks: [],
-      stocks: [],
-      claims: [],
-      workers: [],
-      movements: [],
-      total: 0,
-      waiting: 0,
-      transfers: 0,
-    }),
-    loading = ref(true)
-  let seq = 0,
-    timer: number
-  async function load() {
-    const n = ++seq
-    try {
-      const data = await a.api<Partial<WorkData>>(
-        'tasks?view=' + (view ?? a.page) + (query ? '&' + query() : ''),
-      )
-      if (n === seq)
-        info.value = {
-          tasks: [],
-          stocks: [],
-          claims: [],
-          workers: [],
-          movements: [],
-          total: 0,
-          waiting: 0,
-          transfers: 0,
-          ...data,
-        }
-    } catch (e) {
-      if (n === seq) a.error(e)
-    } finally {
-      if (n === seq) loading.value = false
-    }
-  }
-  watch(() => a.stamp('staff', 'supplies'), load, { immediate: true })
-  if (query)
-    watch(query, () => {
-      seq++
-      loading.value = true
-      window.clearTimeout(timer)
-      timer = window.setTimeout(load, 140)
-    })
-  onBeforeUnmount(() => {
-    seq++
-    window.clearTimeout(timer)
+export function useWork(query?: () => string, view?: 'team', focus?: () => string) {
+  const a = useApp()
+  const { data, loading, failed, load } = useQuery<Partial<WorkData>>(
+    () => {
+      const params = query?.()
+      return query && !params ? '' : 'tasks?view=' + (view ?? a.page) + (params ? '&' + params : '')
+    },
+    () => a.stamp('staff', 'supplies'),
+    query ? 140 : 0,
+    (path) =>
+      a.api<Partial<WorkData>>(path + (focus?.() ? '&focus=' + encodeURIComponent(focus()) : '')),
+  )
+  // Staff identity and shifts are independent of the task result filters.
+  const workers = shallowRef<Worker[]>([])
+  watch(data, (result) => {
+    if (result?.workers) workers.value = result.workers
   })
+  const info = computed<WorkData>(() => ({
+    tasks: [],
+    stocks: [],
+    claims: [],
+    workers: workers.value,
+    movements: [],
+    total: 0,
+    waiting: 0,
+    transfers: 0,
+    ...data.value,
+  }))
   const me = computed(() => info.value.workers.find((w) => w.id === a.user?.id))
   const name = (id?: string | null) =>
     info.value.workers.find((w) => w.id === id)?.name || id || '待分配'
   const stock = (id: string) => info.value.stocks.find((s) => s.id === id)?.name ?? id
-  return { info, loading, load, me, name, stock }
+  return { info, loading, failed, load, me, name, stock }
 }
 export const clockLabel = (n: number) =>
   String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')

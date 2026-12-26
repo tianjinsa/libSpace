@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import PageJump from '../components/PageJump.vue'
@@ -9,12 +11,16 @@ import type { StudentInfo, Booking, Policy, World } from '../store'
 const a = useApp(),
   tab = ref('预约行为'),
   q = ref(''),
-  students = ref<StudentInfo[]>([]),
-  missed = ref<Booking[]>([]),
   policy = ref<Policy>(),
   edit = ref(false),
   selected = ref<Booking>(),
   reason = ref('')
+const { data, failed, load } = useQuery<{ students: StudentInfo[]; missed: Booking[] }>(
+  () => 'students',
+  () => a.stamp('study'),
+)
+const students = computed(() => data.value?.students ?? [])
+const missed = computed(() => data.value?.missed ?? [])
 const first = ref(0)
 watch([tab, q], () => (first.value = 0))
 const filter = (s: StudentInfo) => s.name.includes(q.value.trim()) || s.id.includes(q.value.trim())
@@ -29,16 +35,6 @@ const misses = computed(() =>
       students.value.some((u) => u.id === b.userId && filter(u)),
   ),
 )
-async function load() {
-  try {
-    const data = await a.api<{ students: StudentInfo[]; missed: Booking[] }>('students')
-    students.value = data.students
-    missed.value = data.missed
-  } catch (e) {
-    a.error(e)
-  }
-}
-watch(() => a.stamp('study'), load, { immediate: true })
 async function openPolicy() {
   try {
     policy.value = (await a.api<{ world: World }>('control')).world.policy
@@ -68,7 +64,10 @@ async function correct() {
     <div class="section-head">
       <div>
         <h1>预约管理</h1>
-        <p>查看最近 {{ students[0]?.period || 30 }} 天的签到情况，处理系统异常造成的未到记录。</p>
+        <p>
+          查看<span v-if="students[0]">最近 {{ students[0].period }} 天的</span
+          >签到情况，处理系统异常造成的未到记录。
+        </p>
       </div>
       <Button outlined @click="openPolicy"><Settings2 />管理规则</Button>
     </div>
@@ -86,8 +85,9 @@ async function correct() {
       <div class="search">
         <Search /><InputText v-model="q" type="search" placeholder="搜索姓名或账号" />
       </div>
+      <RequestState v-if="!data" label="预约行为" :failed="failed" @retry="load" />
       <DataTable
-        v-if="tab !== '未到纠正'"
+        v-else-if="tab !== '未到纠正'"
         :value="visible"
         v-model:first="first"
         paginator

@@ -34,6 +34,12 @@ export const useApp = defineStore('app', () => {
     revision: 0,
   })
   const state = shallowRef<Overview>(emptyState())
+  const ready = shallowRef<OverviewTopic[]>([])
+  const overviewFailed = ref(false)
+  const pageReady = computed(() => {
+    if (!['map', 'escape', 'study', 'lighting', 'manage', 'books'].includes(page.value)) return true
+    return needed().every((t) => ready.value.includes(t))
+  })
   const count = ref<Record<string, number>>({})
   const logged = computed(
     () => role.value === 'kiosk' || (!!key.value && user.value?.role === role.value),
@@ -122,7 +128,13 @@ export const useApp = defineStore('app', () => {
   function link(p: Page, query: Record<string, string> = {}) {
     if (p === 'map') {
       const from = page.value === 'map' ? route.query.from : page.value
-      if (from === 'study' || from === 'records' || from === 'books') query = { ...query, from }
+      if (
+        from === 'study' ||
+        from === 'records' ||
+        from === 'books' ||
+        (from === 'tasks' && (page.value === 'map' || !!query.id))
+      )
+        query = { ...query, from }
     }
     return { path: '/' + role.value + '/' + p, query }
   }
@@ -133,6 +145,7 @@ export const useApp = defineStore('app', () => {
     )
   }
   // Serialize reads per session. Topics arriving during a slow request stay queued.
+  let view = 0
   let epoch = 0,
     reading = false,
     retry: number | undefined,
@@ -142,6 +155,8 @@ export const useApp = defineStore('app', () => {
     dirty = new Set<OverviewTopic>()
   function resetSync() {
     epoch++
+    ready.value = []
+    overviewFailed.value = false
     reading = false
     events.clear()
     dirty.clear()
@@ -162,11 +177,26 @@ export const useApp = defineStore('app', () => {
         (escape && t === 'lifts'),
     )
   }
+  // Keep cursors for delta reads, but require a fresh acknowledgement of each
+  // topic on entry. A slow response from an earlier page cannot mark it ready.
+  function enterPage() {
+    view++
+    ready.value = []
+    dirty.clear()
+    retryOverview()
+  }
+  function retryOverview() {
+    window.clearTimeout(retry)
+    retry = undefined
+    overviewFailed.value = false
+    void refresh()
+  }
   async function refresh(topics?: string[]) {
     if (!logged.value) return
     for (const t of needed()) if (!topics || topics.includes('all') || topics.includes(t)) dirty.add(t)
     if (reading || !dirty.size || retry !== undefined) return
     const session = epoch,
+      ticket = view,
       from = role.value
     reading = true
     const requested = [...dirty]
@@ -182,7 +212,21 @@ export const useApp = defineStore('app', () => {
       const patch = await api<OverviewPatch>(
         'overview?topics=' + requested.join(',') + cursor + slotCursor,
       )
-      if (session === epoch && from === role.value && logged.value) {
+      if (session === epoch && ticket === view && from === role.value && logged.value) {
+        // Absence of a requested topic is not an empty result. A delta
+        // response also carries the array (possibly empty) and its cursor.
+        const present: Record<OverviewTopic, boolean> = {
+          map: Array.isArray(patch.closed) && Array.isArray(patch.faults) && 'emergency' in patch,
+          study: Array.isArray(patch.slots),
+          books: Array.isArray(patch.shelves),
+          news: Array.isArray(patch.notices),
+          staff: Array.isArray(patch.jobs),
+          lifts: !!patch.lifts,
+          traffic: Array.isArray(patch.traffic?.visits),
+        }
+        if (!Number.isFinite(patch.revision) || requested.some((t) => !present[t])) {
+          throw new Error('数据不完整，正在重新加载')
+        }
         if (patch.slots && patch.removedSlots) {
           const merged = new Map(state.value.slots.map((s) => [slotKey(s), s]))
           for (const id of patch.removedSlots) merged.delete(id)
@@ -199,10 +243,14 @@ export const useApp = defineStore('app', () => {
               .concat(t.visits)
         }
         state.value = { ...state.value, ...patch }
+        if (requested.some((t) => !ready.value.includes(t)))
+          ready.value = [...new Set([...ready.value, ...requested])]
+        overviewFailed.value = false
         backoff = 1200
       }
     } catch (e) {
-      if (session === epoch && logged.value) {
+      if (session === epoch && ticket === view && logged.value) {
+        overviewFailed.value = true
         if (backoff === 1200) error(e)
         retry = window.setTimeout(() => {
           retry = undefined
@@ -281,6 +329,11 @@ export const useApp = defineStore('app', () => {
     start,
     stop,
     refresh,
+    enterPage,
+    retryOverview,
+    pageReady,
+    ready,
+    overviewFailed,
     stamp,
     link,
     locate,

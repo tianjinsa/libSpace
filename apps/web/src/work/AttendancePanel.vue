@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref } from 'vue'
+import RequestState from '../components/RequestState.vue'
+import { useQuery } from '../components/useQuery'
 import { CalendarCheck, Clock3, ChevronRight } from 'lucide-vue-next'
 import { useApp, formatTime, minute, libraryDay, type Attendance } from '../store'
 import { clockLabel, dutyText, type Worker } from './data'
@@ -7,7 +9,6 @@ const props = defineProps<{ workers: Worker[]; me?: Worker }>()
 const a = useApp()
 const employee = computed(() => a.role === 'staff')
 const days = ref(1),
-  summary = ref<Attendance>(),
   show = ref(false),
   choice = ref(''),
   extra = ref(60)
@@ -25,29 +26,14 @@ const duration = (ms: number) => {
   const n = Math.floor(ms / minute)
   return Math.floor(n / 60) + ' 时 ' + (n % 60) + ' 分'
 }
-let request = 0,
-  timer: number
-async function load() {
-  const n = ++request
-  try {
-    const data = await a.api<Attendance>('attendance?days=' + days.value)
-    if (n === request) summary.value = data
-  } catch (e) {
-    if (n === request) a.error(e)
-  }
-}
-watch(
-  [days, () => a.stamp('attendance'), () => Math.floor(a.now / minute)],
-  () => {
-    clearTimeout(timer)
-    timer = window.setTimeout(load, 120)
-  },
-  { immediate: true },
+const {
+  data: summary,
+  failed,
+  load,
+} = useQuery<Attendance>(
+  () => 'attendance?days=' + days.value,
+  () => a.stamp('attendance') + Math.floor(a.now / minute),
 )
-onBeforeUnmount(() => {
-  request++
-  clearTimeout(timer)
-})
 async function punch(action: string) {
   if (
     await a.act(
@@ -128,7 +114,8 @@ async function punch(action: string) {
         >到点自动下班，正在执行的任务会暂停。加班期间不再自动派单，可从自己的待办中选取任务继续。</small
       >
     </template>
-    <div v-if="summary && employee" class="personal-metrics">
+    <RequestState v-if="!summary" label="考勤统计" :failed="failed" @retry="load" />
+    <div v-else-if="employee" class="personal-metrics">
       <template v-for="s in summary.totals" :key="s.userId"
         ><div
           v-for="[label, value] of [
@@ -141,8 +128,7 @@ async function punch(action: string) {
           ]"
           :key="label"
         >
-          <small>{{ label }}</small
-          ><b>{{ value }}</b>
+          <small>{{ label }}</small><b>{{ value }}</b>
         </div></template
       >
     </div>
@@ -179,11 +165,11 @@ async function punch(action: string) {
   <Dialog v-model:visible="show" modal header="打卡记录" :style="{ width: 'min(680px,96vw)' }">
     <div class="form">
       <small>{{ range.find((r) => r.id === days)?.name }} · 北京时间 · 最多显示最近 100 次</small>
-      <p v-if="!summary?.history.length" class="muted">本时段暂无打卡记录。</p>
+      <RequestState v-if="!summary" label="打卡记录" :failed="failed" @retry="load" />
+      <p v-else-if="!summary.history.length" class="muted">本时段暂无打卡记录。</p>
       <div v-for="s in summary?.history" :key="s.id" class="list-row stack gap6">
         <div class="between">
-          <b>{{ name(s.userId) }}</b
-          ><Tag :value="s.reason || (s.resting ? '休息' : '在岗')" />
+          <b>{{ name(s.userId) }}</b><Tag :value="s.reason || (s.resting ? '休息' : '在岗')" />
         </div>
         <span
           >上班 {{ formatTime(s.started) }}　{{ s.ended ? '下班' : '预计下班' }}

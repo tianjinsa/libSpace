@@ -3,6 +3,7 @@ import {
   useApp,
   liftCodes,
   liftLoad,
+  liftFinish,
   liftPose,
   landingPose,
   routeBlocks,
@@ -78,6 +79,8 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
           v.ride?.slot,
           v.ride?.start,
           v.ride?.end,
+          v.ride?.ready,
+          v.ride?.size,
         ].join(':')
         const trip = trips.has(k) ? trips.get(k)! : journey(v, blocked, passages)
         next.set(k, trip)
@@ -129,7 +132,9 @@ export function useMotion(scene: () => Scene, paint: (frame: Motion) => void) {
     })
     const readers: Walker[] = [],
       away = new Set<string>()
-    let running = cars.some((car) => car.moving && !car.disabled)
+    let running = cars.some(
+      (car) => !car.disabled && (car.moving || liftFinish(state.lifts[car.code]) > now),
+    )
     for (const { trip, seat, arriving } of walkList) {
       if (trip.end <= now) {
         // Bridge the last walking frame to the next authoritative check-in.

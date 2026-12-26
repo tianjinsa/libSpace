@@ -133,19 +133,14 @@ function updateLabels() {
         )
     el.style.transform =
       'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) translate(-50%,-100%)'
-    const status = !car.docked
-      ? car.direction
-        ? ''
-        : ' 停靠'
-      : car.phase === '平层停稳'
-        ? ' 已平层'
-        : car.phase === '开门中'
-          ? ' 开门'
-          : car.phase === '关门中'
-            ? ' 关门'
-            : car.open > 0.99
-              ? ' 已开门'
-              : ''
+    const status =
+      car.call === props.scene.floor
+        ? ' 接客中'
+        : car.direction
+          ? ''
+          : car.docked || car.phase === '待命'
+            ? ' ' + car.phase
+            : ' 停靠'
     const text = car.code.slice(-2) + ' · ' + car.label + (car.disabled ? '' : status)
     if (el.textContent !== text) el.textContent = text
     el.classList.toggle('off', car.disabled)
