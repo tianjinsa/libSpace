@@ -83,7 +83,8 @@ export const useApp = defineStore('app', () => {
       }
       throw new Error((await response.json().catch(() => ({}))).message || '访问失败，请稍后重试')
     }
-    return response.headers.get('content-type')?.startsWith('image/')
+    const mime = response.headers.get('content-type') || ''
+    return mime.startsWith('image/') || mime.startsWith('text/csv')
       ? ((await response.blob()) as T)
       : response.json()
   }

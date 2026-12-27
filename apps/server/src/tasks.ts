@@ -1,3 +1,4 @@
+import { transferResult } from './bookFlow'
 import { consumption, processClaim } from './inventory'
 import { ensureOnDuty } from './attendance'
 import { minute, transitions, taskPageSize } from '../../../packages/shared'
@@ -141,7 +142,10 @@ export async function operate(
     patch.actual = actual
     patch.report =
       opt.report?.trim() || t.detail + ' · 已完成' + (t.planned > 1 ? ' ' + actual + ' 项' : '')
-    if (t.bookId) snapshot.book = await fulfillBook(ctx, t, actual, link)
+    if (t.bookId) {
+      snapshot.book = await fulfillBook(ctx, t, actual, link)
+      await transferResult(ctx, t, '完成', snapshot.book.copies, actual)
+    }
     if (t.issueId) {
       const issue = await one<Issue>(c, 'SELECT * FROM ls_issue WHERE id=?', [t.issueId])
       ensure(issue && issue.status !== '已解决', '问题已被其他操作处理')
@@ -212,7 +216,10 @@ export async function undo(ctx: Context, id: string, version: number) {
       ])),
       '请先暂停其他执行中任务再撤回',
     )
-  if (s.book) await undoBook(ctx, s.book)
+  if (s.book) {
+    await undoBook(ctx, s.book)
+    await transferResult(ctx, t, '撤回', s.book.copies)
+  }
   if (s.issue) {
     if (s.issue.blocking) {
       const dependencies = await rows<{ target: string }>(
@@ -292,6 +299,7 @@ export async function reassign(ctx: Context, id: string, version: number, to?: s
         )
     }
     if (t.kind === '上架' || t.kind === '补货') await releaseShipment(c, t.id)
+    await transferResult(ctx, t, '取消')
     if (t.kind === '取书')
       await exec(
         c,
@@ -366,7 +374,12 @@ type TaskQuery = {
   from?: number
   until?: number
 }
-export async function taskList(c: import('./db').Conn, assignee?: string, filter: TaskQuery = {}) {
+export function taskQuery(assignee?: string, filter: TaskQuery = {}) {
+  ensure(
+    filter.from == null || filter.until == null || filter.from < filter.until,
+    '完成日期范围无效',
+    400,
+  )
   const params: (string | number)[] = [],
     where = ['1=1']
   if (assignee) {
@@ -406,20 +419,11 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
     ' FROM ls_task t LEFT JOIN ls_book b ON b.id=t.bookId LEFT JOIN ls_user u ON u.id=t.assignee'
   const history = ' LEFT JOIN ls_history h ON t.id=h.taskId AND t.version=h.version AND h.undone=0'
   const fields =
-    "SELECT t.*,CASE WHEN t.status='已完成' THEN t.changed END AS completedAt,b.title bookTitle,h.action lastAction,h.actor lastActor,h.created lastTime,h.snapshot->>'$.handoff' AS handoff"
-  const counts = await rows<{ status: string; n: number }>(
-    c,
-    'SELECT t.status,COUNT(*) n' + joins + ' WHERE ' + where.join(' AND ') + ' GROUP BY t.status',
-    params,
-  )
+    "SELECT t.*,u.name assigneeName,CASE WHEN t.status='已完成' THEN t.changed END AS completedAt,b.title bookTitle,h.action lastAction,h.actor lastActor,h.created lastTime,h.snapshot->>'$.handoff' AS handoff"
+  const countsSql =
+    'SELECT t.status,COUNT(*) n' + joins + ' WHERE ' + where.join(' AND ') + ' GROUP BY t.status'
+  const countArgs = params.slice()
   const status = filter.state
-  const active = (s: string) => !['已完成', '已取消'].includes(s)
-  const total = counts
-    .filter(
-      (t) =>
-        !status || status === '全部' || (status === '进行中' ? active(t.status) : status === t.status),
-    )
-    .reduce((sum, r) => sum + r.n, 0)
   if (status === '进行中') where.push("t.status NOT IN ('已完成','已取消')")
   else if (status && status !== '全部') {
     where.push('t.status=?')
@@ -435,25 +439,39 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
         : filter.order === 'target'
           ? 't.target,t.changed DESC'
           : 't.changed DESC'
-  const tasks = await rows<Task>(
-    c,
-    fields +
-      joins +
-      history +
-      ' WHERE ' +
-      where.join(' AND ') +
-      ' ORDER BY ' +
-      order +
-      ',t.id LIMIT ? OFFSET ?',
-    [...params, limit, ((filter.page ?? 1) - 1) * limit],
-  )
+  const base = fields + joins + history
+  return {
+    base,
+    sql: base + ' WHERE ' + where.join(' AND ') + ' ORDER BY ' + order + ',t.id',
+    args: params,
+    countsSql,
+    countArgs,
+    limit,
+  }
+}
+export async function taskList(c: import('./db').Conn, assignee?: string, filter: TaskQuery = {}) {
+  const { base, sql, args, countsSql, countArgs, limit } = taskQuery(assignee, filter)
+  const counts = await rows<{ status: string; n: number }>(c, countsSql, countArgs)
+  const status = filter.state
+  const active = (s: string) => !['已完成', '已取消'].includes(s)
+  const total = counts
+    .filter(
+      (t) =>
+        !status || status === '全部' || (status === '进行中' ? active(t.status) : status === t.status),
+    )
+    .reduce((sum, r) => sum + r.n, 0)
+
+  const tasks = await rows<Task>(c, sql + ' LIMIT ? OFFSET ?', [
+    ...args,
+    limit,
+    ((filter.page ?? 1) - 1) * limit,
+  ])
   let focused: Task | undefined
   if (filter.focus && !tasks.some((t) => t.id === filter.focus))
-    focused = await one<Task>(
-      c,
-      fields + joins + history + ' WHERE t.id=?' + (assignee ? ' AND t.assignee=?' : ''),
-      [filter.focus, ...(assignee ? [assignee] : [])],
-    )
+    focused = await one<Task>(c, base + ' WHERE t.id=?' + (assignee ? ' AND t.assignee=?' : ''), [
+      filter.focus,
+      ...(assignee ? [assignee] : []),
+    ])
   return {
     tasks,
     focused,

@@ -29,7 +29,7 @@ const loanStatus =
   "CASE WHEN l.returned IS NOT NULL THEN '已归还' WHEN l.lostAt IS NOT NULL THEN '已遗失' WHEN x.status='待核实' THEN '遗失待核实' WHEN l.due<? THEN '已超期' ELSE '借阅中' END"
 
 // All identifiers and sort expressions come from this module. Request values are bound parameters.
-export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false): Promise<LedgerData> {
+export function ledgerQuery(user: User, q: LedgerQuery) {
   const { view } = q,
     admin = user.role === 'admin'
   ensure(
@@ -224,6 +224,31 @@ export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false
   }
   const from = ' FROM ' + joins + (conditions.length ? ' WHERE ' + conditions.join(' AND ') : '')
   const direction = q.order === 'early' ? ' ASC' : ' DESC'
+  const ordering =
+    ' ORDER BY ' +
+    priority +
+    at +
+    direction +
+    ',' +
+    (view === 'movements' ? 'm.entryNo' : key) +
+    direction
+  return {
+    fields,
+    joins,
+    key,
+    from,
+    ordering,
+    whereArgs: args,
+    simple: !conditions.length,
+    sql: 'SELECT ' + fields + from + ordering,
+    args: [...selectArgs, ...args],
+  }
+}
+
+export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false): Promise<LedgerData> {
+  const { view } = q
+  const query = ledgerQuery(user, q)
+  const { fields, joins, key, from, ordering, whereArgs: args } = query
   // Without filters these one-to-one joins do not affect cardinality. Count the
   // owning table alone, then join just one page of high-volume records.
   const owners = {
@@ -235,7 +260,7 @@ export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false
     receipts: 'ls_receipt p',
     losses: 'ls_loss x',
   }
-  const simple = !conditions.length && !detail
+  const simple = query.simple && !detail
   const summary = detail
     ? { total: 1 }
     : await one<{ total: number; amount?: number }>(
@@ -245,17 +270,9 @@ export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false
           (simple ? ' FROM ' + owners[view] : from),
         args,
       )
-  const ordering =
-    ' ORDER BY ' +
-    priority +
-    at +
-    direction +
-    ',' +
-    (view === 'movements' ? 'm.entryNo' : key) +
-    direction
   const pagination = ' LIMIT ? OFFSET ?'
   const offset = ((q.page ?? 1) - 1) * ledgerSize
-  let dataQuery = 'SELECT ' + fields + from + ordering + pagination
+  let dataQuery = query.sql + pagination
   if (simple && ['copies', 'loans', 'movements'].includes(view)) {
     const source =
       owners[view] + (view === 'copies' ? ' LEFT JOIN ls_receipt p ON p.id=cp.receiptId' : '')
@@ -275,7 +292,7 @@ export async function ledger(c: Conn, user: User, q: LedgerQuery, detail = false
       ordering
   }
   const items = summary.total
-    ? await rows<LedgerRow>(c, dataQuery, [...selectArgs, ...args, ledgerSize, offset])
+    ? await rows<LedgerRow>(c, dataQuery, [...query.args, ledgerSize, offset])
     : []
   let categories: string[] = []
   if (!detail) {

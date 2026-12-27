@@ -164,11 +164,8 @@ export async function periodReport(c: Conn, p: Period, now = Date.now()): Promis
   }
 }
 
-export async function operationRecords(
-  c: Conn,
-  p: Period & Breakdown & { through: number; page: number },
-  now = Date.now(),
-): Promise<OperationRecords> {
+type RecordFilter = Period & Breakdown & { through: number; page: number }
+export function operationQuery(p: RecordFilter, now = Date.now()) {
   ensure(p.through >= p.from && p.through <= bounds(p, now), '无效的统计截止时间', 400)
   const { bookings, loans, tasks, spans } = scopes(p, p.through)
   const daily = (q: Scope, field: string) => {
@@ -216,6 +213,14 @@ export async function operationRecords(
       IF(t.changed>t.due,'逾期完成','按时完成') status FROM ls_task t LEFT JOIN ls_user u ON u.id=t.assignee WHERE ${tasks.where}`
       args = tasks.args
   }
+  return { sql: sql + ' ORDER BY atTime DESC,id DESC', base: sql, args }
+}
+export async function operationRecords(
+  c: Conn,
+  p: RecordFilter,
+  now = Date.now(),
+): Promise<OperationRecords> {
+  const { base: sql, args } = operationQuery(p, now)
   // A single statement gives the page and count the same snapshot, even while the simulator writes.
   const result = await rows<Omit<OperationRow, 'at'> & { atTime: number; matched: number }>(
     c,

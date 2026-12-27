@@ -1,7 +1,7 @@
-import { hour, taskKinds } from '../../../packages/shared'
+import { hour, taskKinds, placementPresets } from '../../../packages/shared'
 import type { Task, User } from '../../../packages/shared'
 import { dispatch, skillFor } from '../../../packages/algorithms'
-import { change, validTarget } from './context'
+import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
 import { rows, insert, uid, exec, notice, ensure, one } from './db'
 import type { Conn } from './db'
@@ -23,7 +23,7 @@ export async function workers(c: Conn, now = Date.now()) {
     }
   >(
     c,
-    `SELECT u.id,u.name,u.skills,u.role,u.bot,
+    `SELECT u.id,u.name,u.skills,u.role,u.bot,u.workPost,
     CASE WHEN u.bot=0 AND (s.id IS NULL OR s.untilAt<=?) THEN '下班' ELSE u.duty END duty,
     s.started,s.planned,s.untilAt,COALESCE(sc.endMinute,d.endMinute) endMinute,COALESCE(sc.startMinute,d.startMinute) startMinute,
     d.startMinute defaultStart,d.endMinute defaultEnd,sc.userId IS NOT NULL independent,
@@ -57,6 +57,11 @@ type Input = Pick<Task, 'kind' | 'target' | 'detail'> &
 export async function createTask(ctx: Context, task: Input) {
   const { c, now } = ctx
   validTarget(task.target)
+  const preset = placementPresets.find((p) => p.kind === task.kind)
+  if (preset) {
+    ensure(preset.zones.includes(task.target), '请选择与摆放任务相符的实际区域', 400)
+    await requireOpen(ctx, task.target)
+  }
   const assignee = await choose(ctx, task.kind, task.assignee)
   const id = uid()
   await insert(c, 'task', {

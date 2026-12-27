@@ -6,6 +6,10 @@ export const roles: Record<Role, string> = {
   kiosk: '公共服务',
 }
 export type User = { id: string; name: string; role: Role; skills: string; duty: string; bot: number }
+export const workPosts = ['图书管理', '设施维修', '环境保洁', '场馆巡检', '未设置'] as const
+export const shiftStates = ['在岗', '休息', '打卡下班', '到点下班', '加班结束'] as const
+export const shiftKinds = ['全馆班次', '个人班次', '单独加班', '历史班次'] as const
+export const changeKinds = ['全馆班次', '个人班次', '恢复全馆', '岗位调整'] as const
 export type WorkHours = { startMinute: number; endMinute: number }
 export type ScheduleChange = WorkHours & {
   id: number
@@ -15,8 +19,38 @@ export type ScheduleChange = WorkHours & {
   actorName: string
   created: number
 }
-export type AttendanceHistory = { total: number; shifts: Shift[]; changes: ScheduleChange[] }
-export const attendancePageSize = 15
+export type AttendancePerson = {
+  staffName: string | null
+  workPost: string | null
+  currentPost: string | null
+}
+export type AttendanceChange = ScheduleChange & AttendancePerson & { previousPost: string | null }
+export type AttendanceShift = Shift & AttendancePerson
+export type AttendanceHistory = { total: number; shifts: AttendanceShift[]; changes: AttendanceChange[] }
+export type AttendanceQuery = {
+  staff?: string
+  from?: number
+  until?: number
+  page: number
+  changes?: boolean
+  q?: string
+  post?: string
+  state?: string
+  kind?: string
+  order?: string
+}
+export function shiftTimes(s: Shift, now: number) {
+  const end = s.ended ?? Math.min(s.untilAt, now)
+  const restMs = s.restMs + (s.resting ? Math.max(0, end - s.resting) : 0)
+  const restExtra = s.restExtra + (s.resting ? Math.max(0, end - Math.max(s.resting, s.planned)) : 0)
+  return {
+    restMs,
+    restExtra,
+    workMs: Math.max(0, end - s.started - restMs),
+    extraMs: Math.max(0, end - s.planned - restExtra),
+  }
+}
+export const attendancePageSize = 20
 export type Shift = {
   plannedStart: number | null
   scheduleKind: string | null
@@ -68,6 +102,24 @@ export const problemKinds = [
   '电梯',
   '其他',
 ]
+export const placementPresets = [
+  {
+    kind: '新书摆放',
+    zones: ['F01-Z01'],
+    detail: '从图书周转工作台领取新书，核对书目和展示清单，按主题摆放、朝外陈列并复核数量。',
+  },
+  {
+    kind: '报刊摆放',
+    zones: ['F02-Z05'],
+    detail: '核对报纸刊名与日期，替换过期报纸，按刊名整理当日报刊并回收旧报。',
+  },
+  {
+    kind: '期刊摆放',
+    zones: ['F02-Z02', 'F02-Z05', 'F03-Z05', 'F04-Z05', 'F05-Z05'],
+    detail: '核对刊名和卷期，按刊号摆放最新一期，旧刊按顺序归档，记录缺期。',
+  },
+]
+export const transferKinds = ['上架', '补货', '取书', '迁移', '图书修复', '下架入库']
 export const taskKinds = [
   '维修',
   '保洁',
@@ -78,6 +130,8 @@ export const taskKinds = [
   '盘点',
   '迁移',
   '图书修复',
+  '下架入库',
+  ...placementPresets.map((p) => p.kind),
   '闭馆检查',
   '备品领取',
   '临时任务',

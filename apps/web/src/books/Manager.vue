@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
 import PurchaseFields from '../trace/PurchaseFields.vue'
 import { newPurchase, validPurchase } from '../trace/ui'
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useQuery } from '../components/useQuery'
 import RequestState from '../components/RequestState.vue'
 import { useApp, publicShelves, nameOf, shelfCategory } from '../store'
+import type { ShelfChoice } from '../../../../packages/shared/bookFlow'
 import type { Book } from '../store'
 
 const props = defineProps<{ book?: Book }>(),
-  emit = defineEmits<{ close: [] }>(),
+  emit = defineEmits<{ close: []; ordered: [] }>(),
   a = useApp()
 const purchase = ref(newPurchase())
 const categories = [...new Set(publicShelves.map(shelfCategory)), '内部珍藏']
@@ -21,8 +23,50 @@ const form = reactive({
   category: categories[0],
   summary: '',
   quantity: 5,
-  allocated: 5,
+  shelf: '',
 })
+const {
+  data: free,
+  failed: choiceError,
+  load: reloadChoices,
+} = useQuery<ShelfChoice[]>(
+  () => (!props.book && form.quantity ? 'shelf-choices?quantity=' + form.quantity : ''),
+  () => a.stamp('books'),
+  180,
+)
+const choices = computed(() => {
+  const available = new Map(free.value?.map((s) => [s.shelf, s]))
+  return publicShelves
+    .filter((p) => available.has(p.id))
+    .map((p) => {
+      const spot = available.get(p.id)!
+      const category = shelfCategory(p)
+      return {
+        ...spot,
+        category,
+        label:
+          p.id +
+          ' · ' +
+          category +
+          ' · 第 ' +
+          spot.tier +
+          (spot.span > 1 ? '–' + (spot.tier + spot.span - 1) : '') +
+          ' 层',
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(b.category === form.category) - Number(a.category === form.category) ||
+        a.shelf.localeCompare(b.shelf),
+    )
+})
+const placement = computed(() => choices.value.find((p) => p.shelf === form.shelf))
+watch(
+  () => form.quantity,
+  () => {
+    form.shelf = ''
+  },
+)
 const shelves = publicShelves.map((p) => ({ label: p.id + ' · ' + nameOf(p.parent), value: p.id }))
 const shelf = ref<string>(),
   tier = ref<number>(),
@@ -63,9 +107,10 @@ async function save() {
         ? 'restock'
         : 'copies'
   if (tab.value === '副本盘点') return
-  if ((path === 'copies' || path === 'intake') && !validPurchase(purchase.value)) return
+  if (path === 'copies' && !validPurchase(purchase.value)) return
+  if (!b && !placement.value) return
   const data = !b
-    ? { ...form, purchase: purchase.value, publishedYear: form.publishedYear ?? undefined }
+    ? { ...form, tier: placement.value!.tier, publishedYear: form.publishedYear ?? undefined }
     : path === 'allocate'
       ? {
           id: b.id,
@@ -79,15 +124,17 @@ async function save() {
       path,
       data,
       !b
-        ? '馆藏已入库'
+        ? '已预留架位，实物到馆后请在馆藏流转中确认到货'
         : path === 'allocate' && b.available
           ? '已创建整体迁移任务'
           : path === 'restock'
             ? '已创建补货任务'
             : '馆藏更新成功',
     )
-  )
-    emit('close')
+  ) {
+    if (!b) emit('ordered')
+    else emit('close')
+  }
 }
 async function manage(copy: Copy, operation: string) {
   if (
@@ -101,7 +148,13 @@ async function manage(copy: Copy, operation: string) {
 }
 </script>
 <template>
-  <Dialog :visible="true" modal :header="book ? book.title : '新书入库'" @update:visible="emit('close')">
+  <Dialog
+    :visible="true"
+    modal
+    :header="book ? book.title : '新增图书'"
+    :style="{ width: book ? 'min(540px,94vw)' : 'min(620px,94vw)' }"
+    @update:visible="emit('close')"
+  >
     <form class="form" @submit.prevent="save">
       <div v-if="!book" class="form">
         <label>书名<InputText v-model="form.title" required maxlength="160" /></label>
@@ -121,25 +174,40 @@ async function manage(copy: Copy, operation: string) {
             :max="9999"
             placeholder="未知可留空"
         /></label>
-        <label>简介<Textarea v-model="form.summary" required maxlength="500" rows="3" /></label>
-        <div class="two">
+        <label>简介<Textarea v-model="form.summary" required maxlength="500" rows="2" /></label>
+        <div class="placement">
           <label
-            >入库数量<InputNumber
+            >计划册数<InputNumber
               v-model="form.quantity"
+              input-id="order-quantity"
               show-buttons
               :min="1"
-              :max="200"
-              :allow-empty="false" /></label
-          ><label
-            >公开分配格数<InputNumber
-              v-model="form.allocated"
-              show-buttons
-              :min="0"
               :max="72"
               :allow-empty="false"
           /></label>
+          <label
+            >目标书架<Select
+              v-model="form.shelf"
+              :options="choices"
+              filter
+              :loading="!free && !choiceError"
+              :disabled="!free || choiceError"
+              option-label="label"
+              option-value="shelf"
+              aria-label="目标书架"
+              placeholder="请选择可用书架"
+          /></label>
         </div>
-        <p class="note">按分类自动分配书架，系统会为公开副本生成上架任务。分配 0 格可仅入内部书库。</p>
+        <RequestState v-if="choiceError" label="可用书架" failed @retry="reloadChoices" />
+        <p v-else-if="free && !free.length" class="note warn">
+          没有可容纳整批图书的连续架位。请减少册数或释放架位后再试。
+        </p>
+        <div v-else class="note stack gap6">
+          <b v-if="placement">{{ placement.label }} · 预留 {{ form.quantity }} 格</b>
+          <span
+            >只列出能放下整批的开放书架，同类优先。保存后进入待到货，验收时登记采购批次和实收数量，馆员上架后方可借阅。</span
+          >
+        </div>
       </div>
       <template v-else>
         <div class="tabs">
@@ -188,9 +256,16 @@ async function manage(copy: Copy, operation: string) {
           </div>
         </template>
         <template v-else-if="tab === '副本盘点'">
-          <RouterLink :to="a.link('trace', { tab: 'copies', bookId: book.id })"
-            >完整副本履历 · 按批次和状态查询</RouterLink
-          >
+          <div class="between wrap">
+            <RouterLink :to="a.link('trace', { tab: 'copies', bookId: book.id })"
+              >完整副本履历 · 按批次和状态查询</RouterLink
+            >
+            <ExportCsv
+              :file="'副本盘点-' + book.id"
+              :source="'copies?id=' + encodeURIComponent(book.id)"
+              :disabled="!copies?.length || failed"
+            />
+          </div>
           <RequestState v-if="!copies" label="图书副本" :failed="failed" @retry="load" />
           <p v-else-if="!copies.length" class="muted">暂无副本记录</p>
           <div v-else class="stack gap10" style="max-height: 46dvh; overflow: auto">
@@ -246,16 +321,17 @@ async function manage(copy: Copy, operation: string) {
         </template>
       </template>
       <PurchaseFields
-        v-if="!book || tab === '追加副本'"
+        unit="册"
+        v-if="book && tab === '追加副本'"
         v-model="purchase"
         :qty="book ? qty : form.quantity"
       />
       <Button
         v-if="tab !== '副本盘点'"
         type="submit"
-        :disabled="(!book || tab === '追加副本') && !validPurchase(purchase)"
+        :disabled="!book ? !placement || choiceError : tab === '追加副本' && !validPurchase(purchase)"
         :loading="a.pending"
-        >{{ book ? '提交' + tab : '确认入库' }}</Button
+        >{{ book ? '提交' + tab : '保存待到货计划' }}</Button
       >
     </form>
   </Dialog>
@@ -281,3 +357,20 @@ async function manage(copy: Copy, operation: string) {
     </div>
   </Dialog>
 </template>
+<style scoped>
+.placement {
+  display: grid;
+  grid-template-columns: minmax(125px, 0.7fr) minmax(0, 1.4fr);
+  gap: 12px;
+}
+.placement label,
+.placement :deep(.p-inputnumber-input) {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 520px) {
+  .placement {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

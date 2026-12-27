@@ -135,9 +135,9 @@ onBeforeUnmount(() => {
       <div class="brand"><img src="/logo.svg" alt="" />LibSpace</div>
       <small>智阅空间 · 运营中心</small>
       <nav v-indicator id="admin-pages">
-        <template v-for="(p, i) in nav" :key="p"
-          ><small v-if="[0, 3, 7].includes(i)">{{
-            i === 0 ? '全馆概览' : i === 3 ? '服务与后勤' : '运营与分析'
+        <template v-for="p in nav" :key="p"
+          ><small v-if="['map', 'tasks', 'trace'].includes(p)">{{
+            p === 'map' ? '全馆概览' : p === 'tasks' ? '服务与后勤' : '运营与分析'
           }}</small>
           <RouterLink
             :to="a.link(p)"

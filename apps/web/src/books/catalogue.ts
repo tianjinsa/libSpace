@@ -67,7 +67,8 @@ export function useCatalogue() {
   )
   const page = ref(draft?.page ?? 1),
     comparison = ref<Comparison | undefined>(draft?.comparison)
-  const items = ref<BookHit[]>([]),
+  const exportPath = ref(''),
+    items = ref<BookHit[]>([]),
     facets = ref<BookFacet[]>([]),
     total = ref(0),
     selected = ref<Book>(),
@@ -148,6 +149,7 @@ export function useCatalogue() {
         void load()
         return
       }
+      exportPath.value = 'books?' + params
       changing.value = false
       paging.value = false
       items.value = data.items
@@ -276,6 +278,7 @@ export function useCatalogue() {
   void load()
   return {
     form,
+    exportPath,
     yearError,
     items,
     page,

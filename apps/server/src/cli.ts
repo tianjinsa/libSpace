@@ -62,6 +62,7 @@ async function seed(reset: boolean) {
   await transaction(async (c) => {
     if (reset)
       for (const name of [
+        'book_flow',
         'schedule_change',
         'schedule',
         'shift',
@@ -145,19 +146,20 @@ async function seed(reset: boolean) {
       lift: JSON.stringify(initialLifts()),
       heartbeat: Date.now(),
     })
-    for (const [id, name, role, skills] of [
+    for (const [id, name, role, skills, workPost] of [
       ['admin', '运营主管', 'admin', ''],
       ['student', '林同学', 'student', ''],
       ['student2', '陈同学', 'student', ''],
-      ['staff', '周师傅', 'staff', '维修,巡检'],
-      ['librarian', '许老师', 'staff', '图书,巡检'],
-      ['cleaner', '赵师傅', 'staff', '保洁,巡检'],
+      ['staff', '周师傅', 'staff', '维修,巡检', '设施维修'],
+      ['librarian', '许老师', 'staff', '图书,巡检', '图书管理'],
+      ['cleaner', '赵师傅', 'staff', '保洁,巡检', '环境保洁'],
     ]) {
       await insert(c, 'user', {
         id,
         name,
         role,
         skills,
+        workPost: workPost ?? null,
         duty: role === 'staff' ? '下班' : '空闲',
         passhash: await password(secret),
       })

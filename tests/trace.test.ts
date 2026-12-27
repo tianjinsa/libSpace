@@ -38,7 +38,13 @@ test('批次分摊、部分退库、结单撤回、供应商查询及借阅遗�
     const worker = await context('staff')
     const who = worker.user.id,
       today = libraryDay(now)
-    const personalHours = { id: who, startMinute: 555, endMinute: 1080, skills: ['维修'] }
+    const personalHours = {
+      id: who,
+      startMinute: 555,
+      endMinute: 1080,
+      skills: ['维修'],
+      workPost: '设施维修',
+    }
     await globalSchedule(admin, { startMinute: 480, endMinute: 1200 })
     await schedule(admin, personalHours)
     await globalSchedule(admin, { startMinute: 510, endMinute: 1230 })
@@ -62,6 +68,32 @@ test('批次分摊、部分退库、结单撤回、供应商查询及借阅遗�
       shifts: [{ scheduleKind: '个人班次', plannedStart: today + 555 * minute, ended: worker.now }],
     })
     expect((await shiftRecords(c, { staff: who, page: 1, changes: true })).total).toBe(2)
+    await schedule(admin, { ...personalHours, inherit: true, workPost: '场馆巡检' })
+    const archive = { staff: who, page: 1 }
+    expect(
+      await shiftRecords(c, {
+        ...archive,
+        q: '追溯测试',
+        post: '设施维修',
+        state: '打卡下班',
+        kind: '个人班次',
+      }),
+    ).toMatchObject({
+      total: 1,
+      shifts: [{ workPost: '设施维修', currentPost: '场馆巡检' }],
+    })
+    expect((await shiftRecords(c, { ...archive, post: '场馆巡检' })).total).toBe(0)
+    expect((await shiftRecords(c, { ...archive, until: today + 555 * minute })).total).toBe(0)
+    expect((await shiftRecords(c, { ...archive, q: '%' })).total).toBe(0)
+    expect(
+      (await shiftRecords(c, { ...archive, changes: true, kind: '岗位调整', post: '场馆巡检' })).changes,
+    ).toMatchObject([
+      { kind: '岗位调整', previousPost: '设施维修', workPost: '场馆巡检', actor: admin.user.id },
+    ])
+    await exec(c, 'UPDATE ls_shift SET workPost=NULL WHERE userId=?', [who])
+    expect((await shiftRecords(c, { ...archive, post: '场馆巡检' })).shifts).toMatchObject([
+      { workPost: null, currentPost: '场馆巡检' },
+    ])
     const supplyId = uid(),
       taskId = uid(),
       claimId = uid()

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime, csvYuan } from '../../../../packages/shared/csv'
 import { computed, shallowRef } from 'vue'
 import { useApp } from '../store'
 import { ArrowUpRight, PackagePlus, ClipboardCheck, Link2, AlertTriangle } from 'lucide-vue-next'
@@ -64,6 +66,54 @@ const receiptLink = (id: string) => a.link('trace', { tab: 'receipts', id })
 const actorText = computed(() =>
   !r.value ? '' : r.value.automatic ? '系统自动处理' : account(r.value.handlerName, r.value.decidedBy),
 )
+type DetailEvent = TraceDetail['events'][number]
+function exportEvents() {
+  const row = r.value!
+  return csvText(data.value!.events, {
+    副本号: () => row.copyId,
+    关联借阅: () => (isLoan ? row.id : ''),
+    书名: () => row.title,
+    时间: (e) => csvTime(e.created),
+    操作人账号: (e) => e.actor,
+    操作人: (e) => e.actorName,
+    操作: (e) => e.action,
+    说明: (e) => e.note,
+    ...(isLoan
+      ? {
+          '赔偿（元）': (e: DetailEvent) => csvYuan(e.compensation),
+          '罚款（元）': (e: DetailEvent) => csvYuan(e.fine),
+          凭证号: (e: DetailEvent) => e.referenceNo,
+        }
+      : { 关联任务: (e: DetailEvent) => e.taskId }),
+  })
+}
+function exportArrivals() {
+  const row = r.value!
+  return csvText(data.value!.arrivals ?? [], {
+    补库申请号: () => row.id,
+    备品编号: () => row.supplyId,
+    名称: () => row.title,
+    入库时间: (p) => csvTime(p.created),
+    入库人: (p) => p.actorName,
+    到货数量: (p) => p.qty,
+    ...(admin
+      ? { 采购单号: (p: { id?: string }) => p.id, 批次: (p: { batchNo?: string }) => p.batchNo }
+      : {}),
+  })
+}
+function exportCopies() {
+  const row = r.value!
+  return csvText(data.value!.copies ?? [], {
+    采购单号: () => row.id,
+    供应商: () => row.supplier,
+    批次: () => row.batchNo,
+    馆藏编号: () => row.bookId,
+    书名: () => row.title,
+    副本号: (c) => c.id,
+    状态: (c) => c.status,
+    位置: (c) => c.location,
+  })
+}
 </script>
 <template>
   <Dialog
@@ -130,6 +180,10 @@ const actorText = computed(() =>
         <div v-if="admin && ['待到货', '部分到货'].includes(r.status)" class="actions">
           <Button @click="start('入库')"><PackagePlus />登记到货</Button
           ><Button text severity="danger" @click="start('终止')">终止剩余到货</Button>
+        </div>
+        <div v-if="data.arrivals?.length" class="between">
+          <h3>到货明细</h3>
+          <ExportCsv file="补库到货明细" :source="exportArrivals" :disabled="failed" />
         </div>
         <div v-if="data.arrivals?.length" class="trail">
           <div v-for="(p, i) in data.arrivals" :key="i">
@@ -314,8 +368,13 @@ const actorText = computed(() =>
         /></RouterLink>
       </div>
       <template v-if="data.copies">
-        <div class="between">
+        <div class="between wrap">
           <h3>本批副本 · {{ data.copies.length }} 册</h3>
+          <ExportCsv
+            :file="'批次副本-' + r.batchNo"
+            :source="exportCopies"
+            :disabled="!data.copies.length || failed"
+          />
           <RouterLink :to="a.link('trace', { tab: 'loans', receiptId: r.id })"
             >本批借阅记录 <ArrowUpRight
           /></RouterLink>
@@ -328,7 +387,21 @@ const actorText = computed(() =>
         </div>
       </template>
       <div v-if="data.movements?.length || data.events.length" class="stack gap10">
-        <h3>{{ isClaim ? '物资去向' : '处理履历' }}</h3>
+        <div class="between">
+          <h3>{{ isClaim ? '物资去向' : '处理履历' }}</h3>
+          <ExportCsv
+            v-if="isClaim && admin"
+            file="领用物资去向"
+            :source="'ledger?view=movements&order=early&claimId=' + encodeURIComponent(r.id)"
+            :disabled="failed"
+          />
+          <ExportCsv
+            v-else-if="data.events.length"
+            :file="headings[view] + '-处理履历'"
+            :source="exportEvents"
+            :disabled="failed"
+          />
+        </div>
         <div class="trail">
           <div v-for="m in data.movements" :key="m.id">
             <RouterLink :to="a.link('supplies', { tab: 'movements', id: m.id })"

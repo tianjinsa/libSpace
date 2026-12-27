@@ -3,8 +3,8 @@ import { Check, Monitor } from 'lucide-vue-next'
 import { skin, changeSkin } from '../appearance'
 const opened = defineModel<boolean>({ required: true })
 const choices = [
-  { id: 'classic', title: 'LibSpace 默认', detail: '靛蓝 · 柔和圆角' },
-  { id: 'endfield-blue', title: '终末地 · 蓝', detail: '信号蓝 · 工业风' },
+  { id: 'endfield-blue', title: '简约凌厉', detail: '默认 · 信号蓝 · 工业风' },
+  { id: 'classic', title: 'LibSpace 经典', detail: '靛蓝 · 柔和圆角' },
 ] as const
 </script>
 <template>

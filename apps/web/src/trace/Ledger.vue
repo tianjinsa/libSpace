@@ -21,7 +21,9 @@ import {
   type LedgerRow,
 } from '../../../../packages/shared/trace'
 import { headings, choices, searchTips, dates, operator, eventName, signed, severity, fee } from './ui'
-import { dateKey, midnight } from '../admin/report'
+import LedgerDates from './LedgerDates.vue'
+import ExportCsv from '../components/ExportCsv.vue'
+import { midnight } from '../admin/report'
 import PageBar from '../components/PageBar.vue'
 import RequestState from '../components/RequestState.vue'
 import { useResultArea } from '../components/resultView'
@@ -127,10 +129,6 @@ const sources = [
   { value: 'human', label: '人工业务' },
   { value: 'sim', label: '仿真业务' },
 ]
-function range(n: number) {
-  filters.after = n ? dateKey(a.now - (n - 1) * day) : ''
-  filters.before = n ? dateKey(a.now) : ''
-}
 function reset() {
   Object.assign(filters, base)
   if (scope.length) void router.replace(a.link(a.page, { tab: view }))
@@ -302,24 +300,7 @@ function close() {
           aria-label="筛选时间类型"
         />
         <span v-else class="date-name">{{ dates[view] }}</span>
-        <div class="range">
-          <InputText v-model="filters.after" type="date" aria-label="开始日期" /><span>至</span
-          ><InputText v-model="filters.before" type="date" aria-label="结束日期" />
-        </div>
-        <div class="ranges">
-          <button
-            v-for="n in [1, 7, 30]"
-            :key="n"
-            type="button"
-            :class="{
-              chosen:
-                filters.before === dateKey(a.now) && filters.after === dateKey(a.now - (n - 1) * day),
-            }"
-            @click="range(n)"
-          >
-            {{ n === 1 ? '今天' : '近 ' + n + ' 天' }}
-          </button>
-        </div>
+        <LedgerDates v-model:after="filters.after" v-model:before="filters.before" />
         <Button size="small" text severity="secondary" @click="reset"><RotateCcw />重置</Button>
       </div>
     </div>
@@ -342,8 +323,12 @@ function close() {
           :options="orders"
           option-label="label"
           option-value="value"
-          aria-label="时间排序"
-      /></span>
+          aria-label="时间排序" /></span
+      ><ExportCsv
+        :source="path"
+        :file="(supplyOnly ? '备品' : '') + headings[view]"
+        :disabled="!data?.total || failed"
+      />
     </div>
     <div ref="resultArea" class="ledger-body" :aria-busy="loading">
       <p v-if="invalid" class="note warn">开始日期不能晚于结束日期。</p>
@@ -447,136 +432,8 @@ function close() {
   </section>
   <TraceDetail v-if="opened" :key="opened" :id="opened" :view="view" @close="close" @updated="load" />
 </template>
+<style scoped src="./ledger.css"></style>
 <style scoped>
-.ledger {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  flex: 1;
-  min-width: 0;
-  container: ledger / inline-size;
-  font-variant-numeric: tabular-nums;
-}
-.ledger .ledger-filters {
-  padding: 13px 16px;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ledger-search {
-  display: flex;
-  align-items: center;
-  position: relative;
-  flex: 1 1 230px;
-  min-width: 0;
-}
-.ledger-search svg {
-  position: absolute;
-  left: 11px;
-  color: var(--muted);
-  width: 16px;
-  z-index: 1;
-  pointer-events: none;
-}
-.ledger-search input {
-  width: 100%;
-  padding-left: 35px !important;
-}
-.ledger :deep(.p-select-label),
-.ledger :deep(input) {
-  font-size: 13px;
-  padding-block: 8px;
-}
-.ledger :deep(.p-select) {
-  min-width: 0;
-  font-size: 13px;
-}
-.ledger-filters > .p-select {
-  flex: 0 1 145px;
-}
-.ledger .more-ledger {
-  display: none;
-}
-.date-line,
-.range,
-.ranges,
-.ledger-summary,
-.ledger-summary > *,
-.linked,
-.linked span {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.date-line {
-  width: 100%;
-  flex-wrap: wrap;
-}
-.date-line > .p-button {
-  margin-left: auto;
-}
-.date-name,
-.range,
-.ranges,
-.linked,
-.ledger-summary {
-  font-size: 13px;
-  color: var(--muted);
-}
-.range input {
-  width: 142px;
-  min-width: 0;
-}
-.ranges {
-  gap: 2px;
-}
-.ranges button {
-  border: 0;
-  background: var(--soft);
-  color: var(--ink);
-  padding: 8px 10px;
-  font-size: 13px;
-}
-.ranges button.chosen,
-.ranges button:hover {
-  background: var(--primary);
-  color: white;
-}
-.linked {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-}
-.linked span {
-  word-break: break-all;
-}
-.linked svg,
-.ledger-summary svg {
-  width: 15px;
-  flex: none;
-}
-.ledger-summary {
-  justify-content: space-between;
-}
-.ledger-summary strong {
-  font-size: 15px;
-  color: var(--ink);
-}
-.ledger-summary > div {
-  flex-wrap: wrap;
-  gap: 2px 12px;
-}
-.ledger-summary > span {
-  flex-shrink: 0;
-}
-.ledger-table {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  overflow: hidden;
-  background: white;
-}
 .ledger-row {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.15fr) 126px 16px;
@@ -584,51 +441,6 @@ function close() {
   align-items: center;
   padding: 10px 15px;
   font-size: 13px;
-}
-.labels {
-  background: var(--soft);
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 12px;
-}
-.ledger-entry {
-  width: 100%;
-  text-align: left;
-  border: none;
-  border-top: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  min-height: 64px;
-  transition:
-    background 0.15s,
-    box-shadow 0.15s;
-}
-.ledger-entry:hover,
-.ledger-entry:focus-visible {
-  background: color-mix(in srgb, var(--primary) 5%, white);
-  box-shadow: inset 3px 0 var(--primary);
-}
-.ledger-entry > span {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 3px;
-}
-.ledger-entry > span > * {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ledger-entry strong {
-  font-size: 14px;
-}
-.ledger-entry small,
-.time,
-.chevron {
-  font-size: 12px;
-  color: var(--muted);
 }
 .ledger-entry .income {
   color: #00876c;
@@ -642,20 +454,7 @@ function close() {
 .ledger-entry svg {
   width: 15px;
 }
-:global([data-skin='endfield-blue'] .ledger-table) {
-  border-radius: 0;
-}
 @container ledger (max-width:835px) {
-  .ledger .ledger-filters {
-    gap: 7px;
-    padding: 10px;
-  }
-  .ledger-search {
-    flex-basis: 100%;
-  }
-  .ledger-filters > .p-select {
-    flex: 1;
-  }
   .ledger-row {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 16px;
     grid-template-areas: 'item person state icon' 'time operator operator icon';
@@ -698,45 +497,6 @@ function close() {
   }
 }
 @container ledger (max-width:620px) {
-  .ledger .more-ledger {
-    display: flex;
-    min-height: 35px;
-    padding: 6px 10px;
-  }
-  .ledger-summary > span {
-    max-width: 116px;
-  }
-  .ledger-summary > div > small {
-    font-size: 11px;
-  }
-  .ledger-filters .collapsed {
-    display: none;
-  }
-  .ledger-filters > .p-select {
-    flex-basis: 36%;
-  }
-  .date-line {
-    gap: 6px;
-  }
-  .date-name {
-    display: none;
-  }
-  .range {
-    flex: 1 0 100%;
-    gap: 5px;
-  }
-  .range input {
-    width: 0;
-    flex: 1;
-    padding-inline: 5px;
-  }
-  .ranges button {
-    font-size: 12px;
-    padding: 8px;
-  }
-  .ledger-summary > span > svg {
-    display: none;
-  }
   .ledger-entry {
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
     grid-template-areas: 'item state' 'person operator' 'time time';
@@ -771,15 +531,6 @@ function close() {
   }
   .chevron {
     display: none;
-  }
-  .ledger-summary strong {
-    font-size: 13px;
-  }
-  .ledger-summary small {
-    font-size: 11px;
-  }
-  .ledger {
-    gap: 8px;
   }
 }
 </style>

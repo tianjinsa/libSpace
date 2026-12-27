@@ -167,32 +167,24 @@ export async function overview(
     )
   return out
 }
-export async function personal(c: Conn, w: World, id: string): Promise<Personal> {
-  const stats = (await statistics(c, w.policy, id))[0]
-  const bookings = await rows<Booking>(
-    c,
-    'SELECT * FROM ls_booking WHERE userId=? ORDER BY (' + active + ') DESC,created DESC LIMIT 100',
-    [id],
-  )
-  const loans = await rows<Loan>(
-    c,
-    `SELECT l.*,b.title,b.id bookId,x.status lossStatus,x.compensation,x.fine,x.changed lossChanged,
+export const personalQueries = {
+  bookings:
+    'SELECT * FROM ls_booking WHERE userId=? ORDER BY (' + active + ') DESC,created DESC,id DESC',
+  loans: `SELECT l.*,b.title,b.id bookId,x.status lossStatus,x.compensation,x.fine,x.changed lossChanged,
     (SELECT e.note FROM ls_loss_event e WHERE e.loanId=x.loanId AND e.action='驳回' ORDER BY e.id DESC LIMIT 1) lossNote
     FROM ls_loan l JOIN ls_copy cp ON l.copyId=cp.id JOIN ls_book b ON b.id=cp.bookId
     LEFT JOIN ls_loss x ON x.loanId=l.id WHERE l.userId=?
-    ORDER BY (l.activeCopy IS NOT NULL OR x.status='待赔付') DESC,l.created DESC LIMIT 100`,
-    [id],
-  )
-  const issues = await rows<Issue>(
-    c,
-    'SELECT * FROM ls_issue WHERE userId=? ORDER BY created DESC LIMIT 100',
-    [id],
-  )
-  const holds = await rows<Personal['holds'][number]>(
-    c,
-    "SELECT b.id,b.title,c.id copyId,IF(c.status='待领取','待领取','正在取书') status FROM ls_copy c JOIN ls_book b ON b.id=c.bookId WHERE c.reservedFor=?",
-    [id],
-  )
+    ORDER BY (l.activeCopy IS NOT NULL OR x.status='待赔付') DESC,l.created DESC,l.id DESC`,
+  issues: 'SELECT * FROM ls_issue WHERE userId=? ORDER BY created DESC,id DESC',
+  holds:
+    "SELECT b.id,b.title,c.id copyId,IF(c.status='待领取','待领取','正在取书') status FROM ls_copy c JOIN ls_book b ON b.id=c.bookId WHERE c.reservedFor=? ORDER BY c.id",
+}
+export async function personal(c: Conn, w: World, id: string): Promise<Personal> {
+  const stats = (await statistics(c, w.policy, id))[0]
+  const bookings = await rows<Booking>(c, personalQueries.bookings + ' LIMIT 100', [id])
+  const loans = await rows<Loan>(c, personalQueries.loans + ' LIMIT 100', [id])
+  const issues = await rows<Issue>(c, personalQueries.issues + ' LIMIT 100', [id])
+  const holds = await rows<Personal['holds'][number]>(c, personalQueries.holds, [id])
   return { stats, bookings, loans, issues, holds }
 }
 function groups(c: Conn, table: string, column: string, where = '1=1') {

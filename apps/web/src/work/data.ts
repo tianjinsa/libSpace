@@ -3,6 +3,7 @@ import { useQuery } from '../components/useQuery'
 import { useApp } from '../store'
 import type { User, Task, Claim, Supply } from '../store'
 export type Worker = User & {
+  workPost: string | null
   load: number
   active: number
   pending: number
@@ -34,7 +35,7 @@ export type WorkData = {
 }
 export function useWork(query?: () => string, view?: 'team', focus?: () => string) {
   const a = useApp()
-  const { data, loading, failed, load } = useQuery<Partial<WorkData>>(
+  const { data, loading, failed, load, path } = useQuery<Partial<WorkData>>(
     () => {
       const params = query?.()
       return query && !params ? '' : 'tasks?view=' + (view ?? a.page) + (params ? '&' + params : '')
@@ -63,7 +64,7 @@ export function useWork(query?: () => string, view?: 'team', focus?: () => strin
   const name = (id?: string | null) =>
     info.value.workers.find((w) => w.id === id)?.name || id || '待分配'
   const stock = (id: string) => info.value.stocks.find((s) => s.id === id)?.name ?? id
-  return { info, loading, failed, load, me, name, stock }
+  return { info, loading, failed, load, me, name, stock, path }
 }
 export const clockLabel = (n: number) =>
   String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')

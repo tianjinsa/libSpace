@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
 import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { vIndicator } from '../endfield/indicator'
 import { computed, ref, watch, reactive, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ClipboardList,
   Plus,
@@ -75,7 +76,7 @@ const attendanceOpen = ref(draft?.attendanceOpen ?? false)
 const filtersOpen = ref(draft?.filtersOpen ?? false)
 const tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
 const fromStats = a.role === 'admin' && r.query.from === 'stats'
-const fromLedger = ['supplies', 'trace'].includes(String(r.query.from))
+const fromLedger = ['supplies', 'trace', 'books'].includes(String(r.query.from))
 let openReportTask = (fromStats || fromLedger) && typeof r.query.id === 'string' && !draft
 const tab = ref(draft?.tab ?? (openReportTask && fromStats ? '已完成' : r.query.id ? '全部' : '进行中'))
 function returnToStats() {
@@ -143,7 +144,7 @@ watch([origin, tab, q, kind, after, before, order], () => {
   page.value = 1
   pagingTotal.value = 0
 })
-const { info, loading, failed, load, me, name, stock } = useWork(
+const { info, loading, failed, load, me, name, stock, path } = useWork(
   () => {
     if (invalidRange.value) return ''
     const params = new URLSearchParams({
@@ -266,7 +267,10 @@ watch(
     }
   },
 )
-function locateTask(id: string) {
+onBeforeRouteLeave((to) => {
+  if (to.meta.page === 'attendance') saveTaskContext()
+})
+function saveTaskContext() {
   const taskDraft: TaskDraft = {
     owner: a.user!.id,
     role: a.role,
@@ -278,7 +282,7 @@ function locateTask(id: string) {
     before: before.value,
     order: order.value,
     page: page.value,
-    current: current.value,
+    current: opened.value ? current.value : '',
     list: historyList.value,
     attendanceOpen: attendanceOpen.value,
     filtersOpen: filtersOpen.value,
@@ -286,6 +290,9 @@ function locateTask(id: string) {
     detailScroll: document.querySelector('.work-dialog .p-dialog-content')?.scrollTop ?? 0,
   }
   history.replaceState({ ...history.state, taskDraft }, '')
+}
+function locateTask(id: string) {
+  saveTaskContext()
   void a.locate(id, true)
 }
 function taskCreated() {
@@ -363,7 +370,7 @@ watch(
       restoring.value = false
       const selected = tasks.value.find((t) => t.id === draft.current) ?? info.value.focused
       if (selected) view(selected)
-      else a.say('该任务已移交或无法查看', true)
+      else if (draft.current) a.say('该任务已移交或无法查看', true)
       await nextTick()
       document.querySelector('.page')?.scrollTo(0, draft.scroll)
     }
@@ -377,6 +384,7 @@ const recent = computed(() => {
   return now && now.version > t.version ? undefined : t
 })
 function operationText(t: Job) {
+  if (t.kind === '下架入库') return '实际入库册数'
   return t.kind === '补货' || t.kind === '上架'
     ? '实际上架册数'
     : t.kind === '盘点'
@@ -386,9 +394,11 @@ function operationText(t: Job) {
         : '实际完成数量'
 }
 type Details = {
+  flow?: { stage: string; depot: string; shelf: string }
   shipments: { location: string; qty: number }[]
   history: {
     actor: string
+    actorName: string
     action: string
     created: number
     version: number
@@ -399,6 +409,7 @@ type Details = {
 }
 const {
   data: details,
+  path: detailsPath,
   failed: detailsFailed,
   load: reloadDetails,
 } = useQuery<Details>(
@@ -485,6 +496,11 @@ watch(opened, (open) => {
           <span class="source-short"><ListFilter aria-hidden="true" />{{ origin.slice(0, 2) }}</span>
         </template>
       </Select>
+      <ExportCsv
+        :file="(admin ? '后勤任务-' : '我的任务-') + tab"
+        :source="path"
+        :disabled="!info.total || failed || loading"
+      />
     </div>
     <div v-indicator class="tabs task-tabs" role="group" aria-label="任务状态">
       <button
@@ -664,6 +680,21 @@ watch(opened, (open) => {
         <Tag :value="task.status" />
       </div>
       <p>{{ task.detail }}</p>
+      <div v-if="details?.flow" class="note row wrap gap6">
+        <b>{{ details.flow.stage }} · {{ task.planned }} 册</b>
+        <Button
+          size="small"
+          text
+          @click="locateTask(task.kind === '下架入库' ? details.flow.shelf : details.flow.depot)"
+          >取书处 {{ task.kind === '下架入库' ? details.flow.shelf : details.flow.depot }}</Button
+        >
+        <Button
+          size="small"
+          text
+          @click="locateTask(task.kind === '下架入库' ? details.flow.depot : details.flow.shelf)"
+          >送达处 {{ task.kind === '下架入库' ? details.flow.depot : details.flow.shelf }}</Button
+        >
+      </div>
       <div v-if="stoppedByShift(task)" class="note warn">
         此任务因{{
           stoppedByShift(task)
@@ -695,7 +726,8 @@ watch(opened, (open) => {
           >{{ operationText(task) }}（计划 {{ task.planned }}）<InputNumber
             v-model="actual"
             show-buttons
-            :min="0"
+            :min="details?.flow ? task.planned : 0"
+            :readonly="!!details?.flow"
             :max="task.kind === '盘点' ? 5000 : task.planned"
             :allow-empty="false"
         /></label>
@@ -764,7 +796,11 @@ watch(opened, (open) => {
       </template>
       <template v-else-if="operation === '取消任务'">
         <p class="note warn">
-          任务将停止执行。未消耗的备品会退回仓库，上架、补货与取书任务会释放预留副本，待上架副本转回内部书库。
+          {{
+            task.kind === '下架入库'
+              ? '取消撤藏后，副本仍在原书架并恢复正常流通。'
+              : '任务将停止执行。上架、补货与取书任务会释放预留副本，待上架副本转回内部书库。'
+          }}未消耗的备品会退回仓库。
         </p>
         <Button severity="danger" :loading="a.pending" @click="assign(task, true)">确认取消任务</Button>
       </template>
@@ -780,7 +816,11 @@ watch(opened, (open) => {
           <small>创建 {{ formatTime(task.created) }} · 截止时间 {{ formatTime(task.due) }}</small>
           <small v-if="task.copyId">副本 {{ task.copyId }}</small>
           <small>任务编号 {{ task.id }}</small>
-          <div v-for="lot in details?.shipments" :key="lot.location" class="between">
+          <div
+            v-for="lot in details?.flow ? [] : details?.shipments"
+            :key="lot.location"
+            class="between"
+          >
             <span>取书处 {{ lot.location }} · {{ lot.qty }} 册</span>
             <Button size="small" text @click="locateTask(lot.location)">查看路线</Button>
           </div>
@@ -792,7 +832,11 @@ watch(opened, (open) => {
           <Button
             v-if="task.bookId && admin"
             text
-            @click="router.push(a.link('books', { id: task.bookId }))"
+            @click="
+              router.push(
+                a.link('books', details?.flow ? { flow: '1', reference: task.id } : { id: task.bookId }),
+              )
+            "
             ><BookOpen />相关馆藏</Button
           >
           <Button v-if="!admin" text severity="secondary" @click="targetReport = task.target"
@@ -860,9 +904,16 @@ watch(opened, (open) => {
         </div>
         <RequestState v-if="!details" label="执行记录" :failed="detailsFailed" @retry="reloadDetails" />
         <div v-else-if="details.history.length" class="stack gap6">
-          <h3>执行记录</h3>
+          <div class="between wrap">
+            <h3>执行记录</h3>
+            <ExportCsv
+              :file="'工单执行记录-' + task.target"
+              :source="detailsPath"
+              :disabled="detailsFailed"
+            />
+          </div>
           <small v-for="h in details.history" :key="h.version"
-            >{{ formatTime(h.created) }} · {{ name(h.actor) }} · {{ h.action
+            >{{ formatTime(h.created) }} · {{ h.actorName || name(h.actor) }} · {{ h.action
             }}{{ h.undone ? '（已撤回）' : ''
             }}{{ h.handoff && !h.undone ? ' · ' + h.handoff : '' }}</small
           >

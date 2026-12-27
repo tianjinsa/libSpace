@@ -29,18 +29,18 @@ const onShelf = "FROM ls_copy x WHERE x.bookId=b.id AND x.status='公开在架'"
 const requestable = `EXISTS(SELECT 1 FROM ls_copy x WHERE x.bookId=b.id AND x.status='内部在库'
  AND x.reservedFor IS NULL AND x.shelvingTask IS NULL)`
 
-export async function searchBooks(
+export async function catalogueQuery(
   c: Conn,
   query = '',
   shelf = '',
-  page = 1,
+  page: number | null = null,
   id = '',
   filters: BookFilters = {},
-): Promise<BookResults> {
+) {
   const { field = 'all', sort = 'relevance', state = 'all', category, floor, title } = filters
   const grouped = filters.group === 'title' && !shelf && !id && !title
   const q = query.normalize('NFKC').trim().replace(/\s+/g, ' ')
-  const where: string[] = ['1=1'],
+  const where: string[] = ['NOT EXISTS (SELECT 1 FROM ls_book_flow f WHERE f.lockedBook=b.id)'],
     args: unknown[] = []
   const add = (sql: string, ...values: unknown[]) => {
     where.push(sql)
@@ -114,15 +114,16 @@ export async function searchBooks(
   // Facet counts refer to editions after keyword and availability matching. Each
   // selector can be recomputed against the other without a query per option.
   const predicate = (join = '') => ' FROM ls_book b ' + join + ' WHERE ' + where.join(' AND ')
-  const facets = filters.facets
-    ? await rows<BookFacet>(
-        c,
-        "SELECT b.category,COALESCE(LEFT(b.shelf,3),'internal') AS floor,COUNT(*) n" +
-          predicate() +
-          ' GROUP BY 1,2',
-        args,
-      )
-    : undefined
+  const facets =
+    page !== null && filters.facets
+      ? await rows<BookFacet>(
+          c,
+          "SELECT b.category,COALESCE(LEFT(b.shelf,3),'internal') AS floor,COUNT(*) n" +
+            predicate() +
+            ' GROUP BY 1,2',
+          args,
+        )
+      : undefined
   if (category) add('b.category=?', category)
   if (floor === 'internal') add('b.shelf IS NULL')
   else if (floor) add('b.shelf LIKE ?', floor + '-%')
@@ -168,15 +169,37 @@ export async function searchBooks(
  ROW_NUMBER() OVER(PARTITION BY title ORDER BY ${within},id) rn FROM ranked r`
     : 'SELECT r.*,1 editions,1 rn FROM ranked r'
   const limit = shelf ? 80 : 18
-  const data = await rows<BookHit & { hits: number }>(
-    c,
-    `WITH ranked AS (${candidates}), chosen AS (${selection}),
+  const sql = `WITH ranked AS (${candidates}), chosen AS (${selection}),
  hits AS (SELECT id,editions,popularity,COUNT(*) OVER() hits,ROW_NUMBER() OVER(ORDER BY ${order},id) pos
- FROM chosen WHERE rn=1 ORDER BY pos LIMIT ? OFFSET ?)
+ FROM chosen WHERE rn=1 ORDER BY pos ${page === null ? '' : 'LIMIT ? OFFSET ?'})
  SELECT ${fields},p.editions,p.hits,${loans} loanCount FROM hits p JOIN ls_book b ON b.id=p.id
- LEFT JOIN ls_copy c ON c.bookId=b.id GROUP BY b.id,p.editions,p.hits,p.pos,p.popularity ORDER BY p.pos`,
-    [...rankArgs, ...args, limit, (page - 1) * limit],
+ LEFT JOIN ls_copy c ON c.bookId=b.id GROUP BY b.id,p.editions,p.hits,p.pos,p.popularity ORDER BY p.pos`
+  return {
+    sql,
+    args: [...rankArgs, ...args, ...(page === null ? [] : [limit, (page - 1) * limit])],
+    facets,
+    grouped,
+    predicate,
+    whereArgs: args,
+  }
+}
+export async function searchBooks(
+  c: Conn,
+  query = '',
+  shelf = '',
+  page = 1,
+  id = '',
+  filters: BookFilters = {},
+): Promise<BookResults> {
+  const { sql, args, facets, grouped, predicate, whereArgs } = await catalogueQuery(
+    c,
+    query,
+    shelf,
+    page,
+    id,
+    filters,
   )
+  const data = await rows<BookHit & { hits: number }>(c, sql, args)
   const total =
     data[0]?.hits ??
     (page === 1
@@ -185,7 +208,7 @@ export async function searchBooks(
           await one<{ n: number }>(
             c,
             'SELECT COUNT(' + (grouped ? 'DISTINCT b.title' : '*') + ') n' + predicate(),
-            args,
+            whereArgs,
           )
         ).n)
   return { items: data.map(({ hits, ...book }) => book), total, facets }

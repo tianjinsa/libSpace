@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText } from '../../../../packages/shared/csv'
 import PageTitle from '../components/PageTitle.vue'
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -75,6 +77,17 @@ function resetStock() {
   q.value = category.value = ''
   warnOnly.value = false
 }
+function exportStock() {
+  return csvText(shown.value, {
+    备品编号: (s) => s.id,
+    名称: (s) => s.name,
+    分类: (s) => s.category,
+    库位: (s) => s.location,
+    可用库存: (s) => s.qty,
+    预警阈值: (s) => s.warn,
+    状态: (s) => (s.qty <= s.warn ? '预警' : '正常'),
+  })
+}
 </script>
 <template>
   <section class="content supplies" :class="{ paged: tab !== 'stock' }">
@@ -129,6 +142,7 @@ function resetStock() {
             @click="warnOnly = !warnOnly"
             ><TriangleAlert />只看预警 {{ low.length }}</Button
           >
+          <ExportCsv file="备品库存" :source="exportStock" :disabled="!shown.length || failed" />
         </div>
         <div v-if="received" class="note between">
           <span>已登记采购入库</span
@@ -238,8 +252,7 @@ function resetStock() {
 .search {
   position: relative;
   min-width: 0;
-  flex: 1;
-  max-width: 460px;
+  flex: 1 1 220px;
 }
 .search input {
   width: 100%;
@@ -278,7 +291,6 @@ function resetStock() {
   }
   .search {
     flex: 1 0 100%;
-    max-width: none;
   }
   .stock-tools .p-select {
     flex: 1;

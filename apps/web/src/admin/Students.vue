@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime } from '../../../../packages/shared/csv'
 import PageTitle from '../components/PageTitle.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -17,26 +19,50 @@ const a = useApp(),
   edit = ref(false),
   selected = ref<Booking>(),
   reason = ref('')
-const { data, failed, load } = useQuery<{ students: StudentInfo[]; missed: Booking[] }>(
-  () => 'students',
+const correcting = computed(() => tab.value === '未到纠正')
+const { data, failed, load } = useQuery<{ students: StudentInfo[] }>(
+  () => (correcting.value ? '' : 'students'),
   () => a.stamp('study'),
 )
 const students = computed(() => data.value?.students ?? [])
-const missed = computed(() => data.value?.missed ?? [])
+const behavior = ref<{ processedData: StudentInfo[] }>()
 const first = ref(0)
 watch([tab, q], () => (first.value = 0))
 const filter = (s: StudentInfo) => s.name.includes(q.value.trim()) || s.id.includes(q.value.trim())
 const visible = computed(() =>
   students.value.filter((s) => filter(s) && (tab.value !== '受限学生' || s.banUntil > a.now)),
 )
-const misses = computed(() =>
-  missed.value.filter(
-    (b) =>
-      !q.value.trim() ||
-      b.target.includes(q.value.trim()) ||
-      students.value.some((u) => u.id === b.userId && filter(u)),
-  ),
+const {
+  data: misses,
+  failed: missedFailed,
+  load: retryMissed,
+  path: missedPath,
+} = useQuery<{ items: Booking[]; total: number }>(
+  () =>
+    correcting.value
+      ? 'students/missed?' +
+        new URLSearchParams({ page: String(1 + Math.floor(first.value / 10)), q: q.value.trim() })
+      : '',
+  () => a.stamp('study'),
+  150,
 )
+watch(misses, (d) => {
+  if (d && !d.items.length && first.value) first.value = Math.max(0, (Math.ceil(d.total / 10) - 1) * 10)
+})
+// PrimeVue processes filtering and sorting before slicing the visible page.
+function exportBehavior() {
+  return csvText(behavior.value?.processedData ?? visible.value, {
+    学号: (s) => s.id,
+    学生: (s) => s.name,
+    统计天数: (s) => s.period,
+    正常: (s) => s.normal,
+    迟到: (s) => s.late,
+    未到: (s) => s.missed,
+    取消: (s) => s.cancelled,
+    预约资格: (s) => (s.banUntil > a.now ? '受限' : '正常'),
+    解除时间: (s) => (s.banUntil > a.now ? csvTime(s.banUntil) : ''),
+  })
+}
 async function openPolicy() {
   try {
     policy.value = (await a.api<{ world: World }>('control')).world.policy
@@ -84,12 +110,31 @@ async function correct() {
       </button>
     </div>
     <div class="panel registrations">
-      <div class="search">
-        <Search /><InputText v-model="q" type="search" placeholder="搜索姓名或账号" />
+      <div class="row gap6">
+        <div class="search grow">
+          <Search /><InputText
+            v-model="q"
+            type="search"
+            maxlength="100"
+            :placeholder="correcting ? '搜索姓名、账号或位置' : '搜索姓名或账号'"
+          />
+        </div>
+        <ExportCsv
+          :source="correcting ? missedPath : exportBehavior"
+          :file="tab"
+          :disabled="correcting ? !misses?.total || missedFailed : !visible.length || failed"
+        />
       </div>
-      <RequestState v-if="!data" label="预约行为" :failed="failed" @retry="load" />
+      <RequestState
+        v-if="correcting && !misses"
+        label="未到记录"
+        :failed="missedFailed"
+        @retry="retryMissed"
+      />
+      <RequestState v-else-if="!correcting && !data" label="预约行为" :failed="failed" @retry="load" />
       <DataTable
-        v-else-if="tab !== '未到纠正'"
+        v-else-if="!correcting"
+        ref="behavior"
         :value="visible"
         data-key="id"
         v-model:first="first"
@@ -131,8 +176,10 @@ async function correct() {
         <template #empty>暂无记录</template>
       </DataTable>
       <DataTable
-        v-else
-        :value="misses"
+        v-else-if="misses"
+        lazy
+        :total-records="misses.total"
+        :value="misses.items"
         data-key="id"
         v-model:first="first"
         paginator
@@ -142,8 +189,11 @@ async function correct() {
         scrollable
         table-style="min-width:580px"
       >
-        <Column field="userId" header="账号" /><Column field="target" header="位置" /><Column
-          header="预约开始"
+        <Column field="userId" header="学生"
+          ><template #body="{ data }"
+            ><b>{{ data.studentName }}</b> <small>{{ data.userId }}</small></template
+          ></Column
+        ><Column field="target" header="位置" /><Column header="预约开始"
           ><template #body="{ data }">{{ formatTime(data.starts) }}</template></Column
         >
         <Column field="reason" header="原因" /><Column header="处理"
@@ -154,7 +204,7 @@ async function correct() {
         <template #paginatorend>
           <PageJump
             :page="first / 10 + 1"
-            :pages="Math.ceil(misses.length / 10)"
+            :pages="Math.ceil(misses.total / 10)"
             @update:page="first = ($event - 1) * 10"
           />
         </template>

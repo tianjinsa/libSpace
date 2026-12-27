@@ -37,6 +37,10 @@ export async function getBook(c: Conn, id: string) {
   ensure(b, '未找到该书', 404)
   return b
 }
+export async function requireCirculating(c: Conn, id: string) {
+  const flow = await one<{ stage: string }>(c, 'SELECT stage FROM ls_book_flow WHERE lockedBook=?', [id])
+  ensure(!flow, '图书' + flow?.stage + '，暂不能办理此业务')
+}
 export async function allocations(c: Conn, except: string) {
   // Both the original stack and an unfinished move's destination stay reserved.
   return rows<ShelfAllocation>(
@@ -62,27 +66,30 @@ export async function storageLocation(c: Conn) {
     (load.get(left.id) ?? 0) <= (load.get(right.id) ?? 0) ? left : right,
   ).id
 }
-export async function storageContents(c: Conn, location: string, q: string, page: number) {
+export function storageQuery(location: string, q: string) {
   const shelf = byId.get(location)
   ensure(shelf?.kind === 'shelf' && shelf.private, '请选择内部书架', 400)
   const filter = q.trim(),
     terms = filter ? ' AND (b.title LIKE ? OR b.author LIKE ? OR b.isbn=? OR b.id=?)' : ''
   const args = filter ? [location, '%' + filter + '%', '%' + filter + '%', filter, filter] : [location]
-  const from = ` FROM ls_copy c JOIN ls_book b ON b.id=c.bookId WHERE c.location=? AND c.status='内部在库'${terms}`
+  const from = ` FROM ls_copy c JOIN ls_book b ON b.id=c.bookId LEFT JOIN ls_book_flow f ON f.lockedBook=b.id WHERE c.location=? AND c.status='内部在库'${terms}`
+  const sql =
+    'SELECT b.id,b.title,MAX(f.stage) restriction,COUNT(*) qty,SUM(f.id IS NULL AND c.reservedFor IS NULL AND c.shelvingTask IS NULL) available' +
+    from +
+    ' GROUP BY b.id ORDER BY b.id'
+  return { from, sql, args }
+}
+export async function storageContents(c: Conn, location: string, q: string, page: number) {
+  const { sql, from, args } = storageQuery(location, q)
   const summary = await one<{ total: number; count: number }>(
     c,
     'SELECT COUNT(DISTINCT b.id) total,COUNT(*) count' + from,
     args,
   )
-  const items = await rows(
-    c,
-    `SELECT b.id,b.title,COUNT(*) qty,SUM(c.reservedFor IS NULL AND c.shelvingTask IS NULL) available
- ${from} GROUP BY b.id ORDER BY b.id LIMIT 12 OFFSET ?`,
-    [...args, (page - 1) * 12],
-  )
+  const items = await rows(c, sql + ' LIMIT 12 OFFSET ?', [...args, (page - 1) * 12])
   return { ...summary, items }
 }
-async function plan(ctx: Context, b: Book, allocated: number, shelf?: string, tier?: number) {
+export async function plan(ctx: Context, b: Book, allocated: number, shelf?: string, tier?: number) {
   const others = await allocations(ctx.c, b.id)
   const result =
     shelf && tier
@@ -93,7 +100,7 @@ async function plan(ctx: Context, b: Book, allocated: number, shelf?: string, ti
   ensure(allocated >= b.available, '分配空间不得小于当前在架量')
   return result
 }
-async function setPlan(c: Conn, b: ShelfAllocation) {
+export async function setPlan(c: Conn, b: ShelfAllocation) {
   await exec(c, 'UPDATE ls_book SET shelf=?,tier=?,span=?,allocated=? WHERE id=?', [
     b.shelf,
     b.tier,
@@ -103,6 +110,7 @@ async function setPlan(c: Conn, b: ShelfAllocation) {
   ])
 }
 export async function movePlan(ctx: Context, id: string, amount: number, shelf?: string, tier?: number) {
+  await requireCirculating(ctx.c, id)
   const b = await getBook(ctx.c, id)
   ensure(
     !(await one(
@@ -153,7 +161,11 @@ export async function intake(
   return { id, ...receipt }
 }
 export async function addCopies(ctx: Context, id: string, n: number, purchase: Purchase) {
-  const b = await getBook(ctx.c, id)
+  await requireCirculating(ctx.c, id)
+  return receiveCopies(ctx, await getBook(ctx.c, id), n, purchase)
+}
+export async function receiveCopies(ctx: Context, b: Book, n: number, purchase: Purchase) {
+  const id = b.id
   const { receiptId } = await receive(ctx, { bookId: id }, n, purchase)
   const amount =
     b.shelf && !(await moving(ctx.c, id))
@@ -164,7 +176,19 @@ export async function addCopies(ctx: Context, id: string, n: number, purchase: P
         kind: '上架',
         target: b.shelf!,
         bookId: id,
-        detail: '新书上架 · ' + b.title,
+        detail:
+          '从 B01-SV001 图书周转工作台领取《' +
+          b.title +
+          '》' +
+          amount +
+          ' 册，送至 ' +
+          b.shelf +
+          ' 第 ' +
+          b.tier +
+          (b.span > 1 ? '–' + (b.tier + b.span - 1) : '') +
+          ' 层，核对批次 ' +
+          purchase.batchNo +
+          ' 后上架。',
         planned: amount,
       })
     : null
@@ -180,9 +204,10 @@ export async function addCopies(ctx: Context, id: string, n: number, purchase: P
     ]),
   ])
   change(ctx, 'books')
-  return { receiptId }
+  return { receiptId, taskId: task }
 }
 export async function restock(ctx: Context, b: Book, requested?: number) {
+  await requireCirculating(ctx.c, b.id)
   if (requested) ensure(b.shelf, '请先分配公开书架位置')
   if (
     !b.shelf ||
@@ -219,6 +244,7 @@ export async function restock(ctx: Context, b: Book, requested?: number) {
 export async function borrow(ctx: Context, id: string, hold?: string) {
   const { c, user, now } = ctx,
     b = await getBook(c, id)
+  await requireCirculating(c, id)
   ensure(hold || b.shelf, '此书仅可申请内部取书')
   await requireOpen(ctx, hold ? pickup : b.shelf!)
   const limit = await one<{ n: number }>(
@@ -292,6 +318,7 @@ export async function giveBack(ctx: Context, id: string) {
 }
 export async function requestBook(ctx: Context, id: string) {
   const { c, user } = ctx
+  await requireCirculating(c, id)
   await requireOpen(ctx, pickup)
   const b = await getBook(c, id)
   ensure(
@@ -326,6 +353,7 @@ export async function manageCopy(ctx: Context, id: string, operation: string, no
       ['公开在架', '内部在库', '暂不可用'].includes(copy.status),
     '副本状态不允许执行此操作',
   )
+  await requireCirculating(c, copy.bookId)
   ensure(
     !(await one(c, 'SELECT id FROM ls_task WHERE copyId=? AND ' + unfinished, [id])),
     '副本已有未完成任务',
@@ -372,6 +400,7 @@ export type BookUndo = {
   copies: Copy[]
   allocation?: ShelfAllocation
   after?: ShelfAllocation
+  withdrawal?: { taskId: string; original: ShelfAllocation }
   shipment?: { bookId: string; shelf: string; tier: number; taskId: string; actual: number }
 }
 export async function fulfillBook(
@@ -386,7 +415,32 @@ export async function fulfillBook(
     location: string | null = b.shelf,
     status = '公开在架'
   const undo: BookUndo = { copies }
-  if (t.kind === '迁移') {
+  if (t.kind === '下架入库') {
+    const flow = await one<{ depot: string }>(
+      c,
+      "SELECT depot FROM ls_book_flow WHERE taskId=? AND stage='待下架' AND bookId=?",
+      [t.id, b.id],
+    )
+    ensure(
+      flow && b.shelf === t.target && actual === t.planned && b.available === actual,
+      '请核对全部在架副本后一次性下架，数量不符请申请协助',
+    )
+    await requireOpen(ctx, t.target)
+    await requireOpen(ctx, flow.depot)
+    copies = await rows<Copy>(
+      c,
+      "SELECT * FROM ls_copy WHERE bookId=? AND shelvingTask=? AND location=? AND status='公开在架' AND reservedFor IS NULL",
+      [b.id, t.id, t.target],
+    )
+    ensure(copies.length === actual, '待下架副本与任务不符')
+    undo.withdrawal = {
+      taskId: t.id,
+      original: { id: b.id, shelf: b.shelf, tier: b.tier, span: b.span, allocated: b.allocated },
+    }
+    await setPlan(c, { id: b.id, shelf: null, tier: 1, span: 1, allocated: 0 })
+    status = '内部在库'
+    location = flow.depot
+  } else if (t.kind === '迁移') {
     ensure(actual === t.planned, '同一种书必须整体迁移，请调整分配或报告异常')
     const p = await plan(ctx, b, t.planned, t.target, t.destTier)
     undo.allocation = { id: b.id, shelf: b.shelf, tier: b.tier, span: b.span, allocated: b.allocated }
@@ -438,6 +492,17 @@ export async function fulfillBook(
 }
 export async function undoBook(ctx: Context, s: BookUndo) {
   const { c } = ctx
+  if (s.withdrawal) {
+    const { original } = s.withdrawal
+    const b = await getBook(c, original.id)
+    ensure(
+      !b.shelf && validateAllocation(await allocations(c, b.id), original),
+      '原架位已被占用，无法撤回下架入库',
+    )
+    await setPlan(c, original)
+  } else if (s.copies.length || s.allocation) {
+    await requireCirculating(c, s.allocation?.id ?? s.copies[0].bookId)
+  }
   if (s.shipment) {
     const { bookId, shelf, tier } = s.shipment
     const b = await getBook(c, bookId)
@@ -482,7 +547,7 @@ export async function undoBook(ctx: Context, s: BookUndo) {
       [
         ...s.copies.flatMap((x) => [x.id, x.location]),
         first.status,
-        s.shipment?.taskId ?? null,
+        s.withdrawal?.taskId ?? s.shipment?.taskId ?? null,
         s.copies.map((x) => x.id),
       ],
     )

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime } from '../../../../packages/shared/csv'
 import { computed, ref } from 'vue'
-import ShiftRecords from './ShiftRecords.vue'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
 import { CalendarCheck, Clock3, ChevronRight } from 'lucide-vue-next'
@@ -11,7 +12,6 @@ const props = defineProps<{ workers: Worker[]; me?: Worker }>()
 const a = useApp()
 const employee = computed(() => a.role === 'staff')
 const days = ref(1),
-  show = ref(false),
   choice = ref(''),
   extra = ref(60)
 const range = [
@@ -37,6 +37,22 @@ const {
   () => 'attendance?days=' + days.value,
   () => a.stamp('attendance') + Math.floor(a.now / minute),
 )
+function exportTotals() {
+  const data = summary.value!
+  return csvText(data.totals, {
+    统计开始: () => csvTime(data.from),
+    统计截至: () => csvTime(data.at),
+    工号: (r) => r.userId,
+    员工: (r) => name(r.userId),
+    出勤班次: (r) => r.shifts,
+    '净工时（秒）': (r) => Math.floor(r.workMs / 1000),
+    '其中加班（秒）': (r) => Math.floor(r.extraMs / 1000),
+    接收: (r) => r.accepted,
+    完成: (r) => r.finished,
+    按时完成: (r) => r.onTime,
+    下班暂停: (r) => r.pauses,
+  })
+}
 async function punch(action: string) {
   if (
     await a.act(
@@ -56,7 +72,7 @@ async function punch(action: string) {
       <h2 class="row">
         <CalendarCheck class="primary" />{{ employee ? '我的考勤' : '考勤与任务统计' }}
       </h2>
-      <div class="row gap6">
+      <div class="row gap6 wrap">
         <Select
           v-model="days"
           :options="range"
@@ -64,7 +80,12 @@ async function punch(action: string) {
           option-value="id"
           aria-label="统计周期"
         />
-        <Button size="small" text @click="show = true">打卡记录<ChevronRight /></Button>
+        <ExportCsv
+          file="考勤与任务统计"
+          :source="exportTotals"
+          :disabled="!summary?.totals.length || failed"
+        />
+        <RouterLink class="row gap6" :to="a.link('attendance')">考勤档案<ChevronRight /></RouterLink>
       </div>
     </div>
     <template v-if="me">
@@ -170,7 +191,6 @@ async function punch(action: string) {
       >按上班日归集工时，扣除休息。任务按操作日统计，排除撤回记录和仿真馆员。到点下班或手动下班会暂停执行中的任务，保留原负责人和进度，可在任务页转派。</small
     >
   </article>
-  <ShiftRecords v-if="show" :workers="workers" @close="show = false" />
   <Dialog
     :visible="!!choice"
     @update:visible="choice = ''"

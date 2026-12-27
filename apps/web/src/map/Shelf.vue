@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText } from '../../../../packages/shared/csv'
 import { ref, watch, computed } from 'vue'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { useApp, levels, tierCount, tierCapacity } from '../store'
 import type { Book } from '../store'
 import { ChevronRight } from 'lucide-vue-next'
@@ -17,8 +19,12 @@ watch(
   },
   { immediate: true },
 )
-const { data, failed, load } = useQuery<{ items: Book[] }>(
-  () => 'books?shelf=' + encodeURIComponent(props.id),
+type Entry = Pick<
+  Book,
+  'id' | 'title' | 'shelf' | 'tier' | 'span' | 'allocated' | 'author' | 'isbn' | 'available'
+> & { restriction: string | null }
+const { data, failed, load } = useQuery<{ items: Entry[] }>(
+  () => 'shelf-contents?id=' + encodeURIComponent(props.id),
   () => a.stamp('books'),
 )
 const tiers = computed(() =>
@@ -31,6 +37,19 @@ const tiers = computed(() =>
   }),
 )
 const selected = computed(() => tiers.value.find((t) => t.n === tier.value)!)
+function exportTier() {
+  return csvText(selected.value.items, {
+    书架: () => props.id,
+    层号: () => tier.value,
+    馆藏编号: (b) => b.id,
+    书名: (b) => b.title,
+    作者: (b) => b.author,
+    ISBN: (b) => b.isbn,
+    流转状态: (b) => b.restriction ?? '正常',
+    在架册数: (b) => tierCount(tier.value, b, b.available),
+    分配格数: (b) => tierCount(tier.value, b, b.allocated),
+  })
+}
 </script>
 <template>
   <div class="stack gap10 shelf-titles">
@@ -53,22 +72,39 @@ const selected = computed(() => tiers.value.find((t) => t.n === tier.value)!)
           <small>{{ t.available }} / {{ t.allocated }} / {{ tierCapacity }}</small>
         </button>
       </div>
-      <b>第 {{ tier }} 层 · {{ selected.items.length }} 种</b>
-      <RouterLink
+      <div class="between">
+        <b>第 {{ tier }} 层 · {{ selected.items.length }} 种</b>
+        <ExportCsv
+          v-if="a.role === 'admin'"
+          :file="id + '-第' + tier + '层'"
+          :source="exportTier"
+          :disabled="!selected.items.length || failed"
+        />
+      </div>
+      <component
+        :is="b.restriction && a.role !== 'admin' ? 'div' : RouterLink"
         v-for="b in selected.items"
         :key="b.id"
-        :to="a.link('books', { id: b.id })"
+        :to="
+          b.restriction
+            ? a.role === 'admin'
+              ? a.link('books', { flow: '1', reference: b.id })
+              : undefined
+            : a.link('books', { id: b.id })
+        "
         class="between"
       >
         <div>
-          <h3>{{ b.title }}</h3>
+          <h3>
+            {{ b.title }} <small v-if="b.restriction">· {{ b.restriction }}</small>
+          </h3>
           <small
             >在架 {{ tierCount(tier, b, b.available) }} 册 · 分配
             {{ tierCount(tier, b, b.allocated) }} 格</small
           >
         </div>
-        <ChevronRight />
-      </RouterLink>
+        <ChevronRight v-if="!b.restriction || a.role === 'admin'" />
+      </component>
       <small v-if="!selected.items.length">本层暂无分配</small>
     </template>
   </div>

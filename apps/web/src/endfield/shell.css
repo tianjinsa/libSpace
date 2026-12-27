@@ -430,6 +430,8 @@
     color: var(--primary);
   }
   & .horizontal[data-ink]::before {
+    /* Only the clipped marker sits above link backgrounds. Pointer events pass through. */
+    z-index: 1;
     clip-path: polygon(
       0 100%,
       0 calc(100% - 3px),

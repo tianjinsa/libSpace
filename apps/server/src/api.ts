@@ -5,15 +5,42 @@ import {
   type LedgerView,
   lossActions,
 } from '../../../packages/shared/trace'
-import { ledger, traceDetail } from './ledger'
+import {
+  taskHistoryColumns,
+  bookingColumns,
+  personalLoanColumns,
+  issueColumns,
+  holdColumns,
+  copyColumns,
+  bookColumns,
+  operationColumns,
+  taskColumns,
+  ledgerColumns,
+} from './exportColumns'
+import { ledger, ledgerQuery, traceDetail } from './ledger'
 import { receive, processClaim, requestReplenishment, decideReplenishment } from './inventory'
 import { reportLoss, resolveLoss } from './loss'
-import { attendance, punch, schedule, endDueShifts, globalSchedule, shiftRecords } from './attendance'
+import { streamCsv } from './csv'
+import {
+  attendanceQuery,
+  shiftColumns,
+  changeColumns,
+  attendance,
+  punch,
+  schedule,
+  endDueShifts,
+  globalSchedule,
+  shiftRecords,
+} from './attendance'
 import { resetVisits } from './traffic'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Type as T } from '@sinclair/typebox'
 import type { TSchema, Static } from '@sinclair/typebox'
 import {
+  workPosts,
+  shiftStates,
+  shiftKinds,
+  changeKinds,
   bookingStates,
   bookFields,
   bookStates,
@@ -23,20 +50,37 @@ import {
   overviewTopics,
   libraryDay,
   taskKinds,
+  transferKinds,
   taskOrders,
   problemKinds,
   day,
   terminal,
 } from '../../../packages/shared'
-import type { Role, User, Task } from '../../../packages/shared'
+import type { Role, User, Task, Booking } from '../../../packages/shared'
 import { byId, liftCode, liftStops } from '../../../packages/spatial'
 import { db, ensure, exec, insert, notice, one, rows, transaction, world, publicUser } from './db'
 import { digest, token, verify } from './security'
 import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
-import { cancelAffected, checkIn, correct, issueCode, release, reserve, statistics } from './study'
-import { overview, personal, analytics, currentStatistics, allTimeStatistics } from './views'
-import { periodReport, operationRecords } from './operations'
+import {
+  missedQuery,
+  cancelAffected,
+  checkIn,
+  correct,
+  issueCode,
+  release,
+  reserve,
+  statistics,
+} from './study'
+import {
+  overview,
+  personal,
+  personalQueries,
+  analytics,
+  currentStatistics,
+  allTimeStatistics,
+} from './views'
+import { periodReport, operationRecords, operationQuery } from './operations'
 import { measures, origins, type Period, type Breakdown } from '../../../packages/shared/operations'
 import { parkLifts, configure, modes, persist } from './simulation'
 import type { Publish } from './simulation'
@@ -45,15 +89,27 @@ import {
   borrow,
   getBook,
   giveBack,
-  intake,
   manageCopy,
   movePlan,
   requestBook,
+  requireCirculating,
   restock,
   storageContents,
+  storageQuery,
   storageLocation,
 } from './books'
-import { searchBooks } from './catalogue'
+import { flowStages } from '../../../packages/shared/bookFlow'
+import {
+  freeShelves,
+  orderTitle,
+  arrive,
+  cancelOrder,
+  withdraw,
+  flowList,
+  flowQuery,
+  flowColumns,
+} from './bookFlow'
+import { searchBooks, catalogueQuery } from './catalogue'
 import { createTask, workers } from './dispatch'
 import {
   operate,
@@ -64,6 +120,7 @@ import {
   reportIssue,
   supplyData,
   taskList,
+  taskQuery,
   undo,
 } from './tasks'
 
@@ -89,6 +146,7 @@ const num = (min = 1, max = 1000) => T.Integer({ minimum: min, maximum: max })
 const opt = T.Optional
 const obj = T.Object
 const choice = (values: string[]) => T.Unsafe<string>({ type: 'string', enum: values })
+const format = opt(choice(['csv']))
 const id = str(),
   target = str(),
   version = num(0, 1e9),
@@ -216,11 +274,69 @@ export function register(app: FastifyInstance, publish: Publish) {
       )
     },
   )
+  // A physical shelf also includes reserved slots and books awaiting removal.
+  // Keep these separate from searchable, circulating editions.
+  app.get('/api/shelf-contents', { schema: { querystring: obj({ id }) } }, async (req) => {
+    const shelf = query(req).id
+    const location = byId.get(shelf)
+    ensure(location?.kind === 'shelf' && !location.private, '请选择公开书架', 400)
+    const staffView = (await current(req))?.role === 'admin'
+    const items = await rows<{
+      restriction: string | null
+      title: string
+      author: string
+      isbn: string
+    }>(
+      db,
+      `SELECT b.id,b.title,b.author,b.isbn,b.shelf,b.tier,b.span,b.allocated,
+        COUNT(c.id) available,f.stage restriction FROM ls_book b
+        LEFT JOIN ls_book_flow f ON f.lockedBook=b.id
+        LEFT JOIN ls_copy c ON c.bookId=b.id AND c.status='公开在架'
+        WHERE b.shelf=? GROUP BY b.id,f.stage ORDER BY b.tier,b.title,b.id`,
+      [shelf],
+    )
+    if (!staffView)
+      for (const r of items)
+        if (r.restriction) {
+          r.title = r.restriction === '待下架' ? '撤藏处理中' : '预留架位'
+          r.author = r.isbn = ''
+        }
+    return { items }
+  })
+  app.get(
+    '/api/shelf-choices',
+    { schema: { querystring: obj({ quantity: num(1, 72) }) } },
+    async (req) => {
+      await current(req, admin)
+      return transaction(async (c) => freeShelves(c, Number(query(req).quantity), await world(c)))
+    },
+  )
+  app.get(
+    '/api/book-flows',
+    {
+      schema: {
+        querystring: obj({
+          q: opt(T.String({ maxLength: 160 })),
+          stage: opt(choice([...flowStages])),
+          page: opt(num(1, 100000)),
+          format,
+        }),
+      },
+    },
+    async (req, reply) => {
+      await current(req, admin)
+      const { q, stage, page, format } = query(req)
+      const selection = flowQuery(q, stage)
+      if (format === 'csv') return streamCsv(reply, selection, flowColumns)
+      return transaction((c) => flowList(c, selection, Number(page || 1)))
+    },
+  )
   app.get(
     '/api/books',
     {
       schema: {
         querystring: obj({
+          format,
           q: opt(T.String({ maxLength: 160 })),
           field: opt(choice(Object.keys(bookFields))),
           match: opt(choice(['exact', 'contains'])),
@@ -242,15 +358,42 @@ export function register(app: FastifyInstance, publish: Publish) {
         }),
       },
     },
-    async (req) => {
-      const { q, shelf, page, id, ...filters } = query(req)
+    async (req, reply) => {
+      const { q, shelf, page, id, format, ...filters } = query(req)
+      if (format === 'csv') {
+        await current(req, admin)
+        return streamCsv(
+          reply,
+          await catalogueQuery(db, q, shelf, null, id, filters as BookFilters),
+          bookColumns,
+        )
+      }
       return transaction((c) => searchBooks(c, q, shelf, Number(page || 1), id, filters as BookFilters))
     },
   )
-  app.get('/api/me', async (req) => {
-    const u = (await current(req, student))!
-    return personal(db, await world(db), u.id)
-  })
+  app.get(
+    '/api/me',
+    { schema: { querystring: obj({ format, tab: opt(choice(Object.keys(personalQueries))) }) } },
+    async (req, reply) => {
+      const u = (await current(req, student))!
+      const { format, tab } = query(req)
+      if (format === 'csv') {
+        ensure(tab, '请选择记录类型', 400)
+        const sql = { sql: personalQueries[tab as keyof typeof personalQueries], args: [u.id] }
+        switch (tab) {
+          case 'bookings':
+            return streamCsv(reply, sql, bookingColumns)
+          case 'loans':
+            return streamCsv(reply, sql, personalLoanColumns)
+          case 'issues':
+            return streamCsv(reply, sql, issueColumns)
+          case 'holds':
+            return streamCsv(reply, sql, holdColumns)
+        }
+      }
+      return personal(db, await world(db), u.id)
+    },
+  )
   app.get('/api/related', { schema: { querystring: obj({ target }) } }, async (req) => {
     const user = (await current(req, rolesAll))!
     return transaction((c) => relevant({ c, user }, query(req).target))
@@ -260,6 +403,7 @@ export function register(app: FastifyInstance, publish: Publish) {
     {
       schema: {
         querystring: obj({
+          format,
           q: opt(T.String({ maxLength: 120 })),
           focus: opt(id),
           state: opt(str(16)),
@@ -273,10 +417,20 @@ export function register(app: FastifyInstance, publish: Publish) {
         }),
       },
     },
-    async (req) => {
+    async (req, reply) => {
       const u = (await current(req, back))!,
         q = query(req)
       const assignee = u.role === 'staff' ? u.id : undefined
+      const filters = {
+        ...q,
+        from: q.from == null ? undefined : Number(q.from),
+        until: q.until == null ? undefined : Number(q.until),
+        page: q.page ? Number(q.page) : undefined,
+      }
+      if (q.format === 'csv') {
+        ensure(!q.view || q.view === 'tasks', '请选择任务视图', 400)
+        return streamCsv(reply, taskQuery(assignee, filters), taskColumns)
+      }
       return transaction(async (c) => {
         if (q.view === 'supplies') return supplyData(c, assignee)
         const people = (await workers(c)).map((w) =>
@@ -293,15 +447,7 @@ export function register(app: FastifyInstance, publish: Publish) {
               },
         )
         if (q.view === 'team') return { workers: people }
-        const from = q.from == null ? undefined : Number(q.from)
-        const until = q.until == null ? undefined : Number(q.until)
-        ensure(from == null || until == null || from < until, '完成日期范围无效', 400)
-        const list = await taskList(c, assignee, {
-          ...q,
-          from,
-          until,
-          page: q.page ? Number(q.page) : undefined,
-        })
+        const list = await taskList(c, assignee, filters)
         const stock = await supplyData(c, assignee, [
           ...list.tasks.map((t) => t.id),
           ...(list.focused ? [list.focused.id] : []),
@@ -326,6 +472,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       schema: {
         querystring: obj({
           view,
+          format,
           q: opt(str(120)),
           category: opt(str(60)),
           state: opt(str(24)),
@@ -346,9 +493,12 @@ export function register(app: FastifyInstance, publish: Publish) {
         }),
       },
     },
-    async (req) => {
+    async (req, reply) => {
       const u = (await current(req, back))!
-      return transaction((c) => ledger(c, u, req.query as LedgerQuery))
+      const params = req.query as LedgerQuery
+      if (query(req).format === 'csv')
+        return streamCsv(reply, ledgerQuery(u, params), ledgerColumns[params.view])
+      return transaction((c) => ledger(c, u, params))
     },
   )
   app.get('/api/ledger/detail', { schema: { querystring: obj({ view, id }) } }, async (req) => {
@@ -356,22 +506,25 @@ export function register(app: FastifyInstance, publish: Publish) {
       q = query(req)
     return transaction((c) => traceDetail(c, u, q.view as LedgerView, q.id))
   })
-  app.get('/api/details', { schema: { querystring: bodyId } }, async (req) => {
+  app.get('/api/details', { schema: { querystring: obj({ id, format }) } }, async (req, reply) => {
     const u = (await current(req, back))!,
       { id } = query(req)
     const t = await one<Task>(db, 'SELECT * FROM ls_task WHERE id=?', [id])
     ensure(t && (u.role === 'admin' || t.assignee === u.id), '没有权限', 403)
+    const historySql =
+      "SELECT h.actor,u.name actorName,h.action,h.created,h.version,h.undone, h.snapshot->>'$.handoff' AS handoff FROM ls_history h JOIN ls_user u ON u.id=h.actor WHERE h.taskId=? ORDER BY h.version DESC"
+    if (query(req).format === 'csv')
+      return streamCsv(reply, { sql: historySql, args: [id] }, taskHistoryColumns(t))
     return {
+      flow: t.bookId
+        ? await one(db, 'SELECT stage,depot,shelf FROM ls_book_flow WHERE taskId=?', [id])
+        : undefined,
       shipments: await rows(
         db,
         'SELECT location,COUNT(*) qty FROM ls_copy WHERE shelvingTask=? GROUP BY location',
         [id],
       ),
-      history: await rows(
-        db,
-        "SELECT actor,action,created,version,undone, snapshot->>'$.handoff' AS handoff FROM ls_history WHERE taskId=? ORDER BY version DESC LIMIT 100",
-        [id],
-      ),
+      history: await rows(db, historySql + ' LIMIT 100', [id]),
       photos: await rows(db, 'SELECT id,created FROM ls_photo WHERE taskId=? ORDER BY created', [id]),
     }
   })
@@ -405,6 +558,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       schema: {
         querystring: obj({
           ...periodFields,
+          format,
           through: num(0, Number.MAX_SAFE_INTEGER),
           page: num(1, 1000000),
           metric: choice([...measures]),
@@ -417,9 +571,12 @@ export function register(app: FastifyInstance, publish: Publish) {
         }),
       },
     },
-    async (req) => {
+    async (req, reply) => {
       await current(req, admin)
-      return operationRecords(db, req.query as Period & Breakdown & { through: number; page: number })
+      const filters = req.query as Period & Breakdown & { through: number; page: number }
+      if (query(req).format === 'csv')
+        return streamCsv(reply, operationQuery(filters), operationColumns(filters.metric))
+      return operationRecords(db, filters)
     },
   )
   app.get('/api/admin', async (req) => {
@@ -436,30 +593,72 @@ export function register(app: FastifyInstance, publish: Publish) {
   })
   app.get('/api/students', async (req) => {
     await current(req, admin)
-    return {
-      students: await statistics(db, (await world(db)).policy),
-      missed: await rows(
-        db,
-        "SELECT * FROM ls_booking WHERE status='未到' ORDER BY starts DESC LIMIT 300",
-      ),
-    }
+    return { students: await statistics(db, (await world(db)).policy) }
   })
+  app.get(
+    '/api/students/missed',
+    {
+      schema: {
+        querystring: obj({ format, q: opt(T.String({ maxLength: 100 })), page: opt(num(1, 1000000)) }),
+      },
+    },
+    async (req, reply) => {
+      await current(req, admin)
+      const { q, page, format } = query(req)
+      const select = missedQuery(q ?? '')
+      if (format === 'csv')
+        return streamCsv<Booking & { studentName: string }>(reply, select, {
+          ...bookingColumns,
+          学生: (b) => b.studentName,
+        })
+      return transaction(async (c) => {
+        const { total } = await one<{ total: number }>(
+          c,
+          'SELECT COUNT(*) total' + select.from,
+          select.args,
+        )
+        const items = await rows(c, select.sql + ' LIMIT 10 OFFSET ?', [
+          ...select.args,
+          (Number(page ?? 1) - 1) * 10,
+        ])
+        return { items, total }
+      })
+    },
+  )
   app.get(
     '/api/storage',
     {
       schema: {
-        querystring: obj({ id, q: opt(T.String({ maxLength: 80 })), page: opt(num(1, 10000)) }),
+        querystring: obj({ id, format, q: opt(T.String({ maxLength: 80 })), page: opt(num(1, 10000)) }),
       },
     },
-    async (req) => {
-      await current(req, back)
-      const { id, q, page } = query(req)
+    async (req, reply) => {
+      const { id, q, page, format } = query(req)
+      await current(req, format === 'csv' ? admin : back)
+      if (format === 'csv')
+        return streamCsv<{
+          id: string
+          title: string
+          qty: number
+          available: number
+          restriction?: string
+        }>(reply, storageQuery(id, q ?? ''), {
+          内部书架: () => id,
+          馆藏编号: (r) => r.id,
+          书名: (r) => r.title,
+          在库册数: (r) => r.qty,
+          可取册数: (r) => r.available,
+          流转限制: (r) => r.restriction,
+        })
       return transaction((c) => storageContents(c, id, q ?? '', Number(page || 1)))
     },
   )
-  app.get('/api/copies', { schema: { querystring: bodyId } }, async (req) => {
+  app.get('/api/copies', { schema: { querystring: obj({ id, format }) } }, async (req, reply) => {
     await current(req, admin)
-    return rows(db, 'SELECT * FROM ls_copy WHERE bookId=? ORDER BY id LIMIT 500', [query(req).id])
+    const { id, format } = query(req)
+    const sql = 'SELECT * FROM ls_copy WHERE bookId=? ORDER BY id'
+    if (format === 'csv') return streamCsv(reply, { sql, args: [id] }, copyColumns)
+    return rows(db, sql + ' LIMIT 500', [id])
   })
   // A same-key retry within the validity window can reconstruct its ticket
   // without putting a live credential in the durable action receipt.
@@ -592,7 +791,10 @@ export function register(app: FastifyInstance, publish: Publish) {
           ]),
           '该借阅已归还或不属于你',
         )
-      else ensure((await getBook(ctx.c, b.id)).available > 0, '暂无可借副本')
+      else {
+        await requireCirculating(ctx.c, b.id)
+        ensure((await getBook(ctx.c, b.id)).available > 0, '暂无可借副本')
+      }
       const code = ticketFor(ctx.user.id, requestId)
       await insert(ctx.c, 'machine_pass', {
         codeHash: digest(code),
@@ -638,12 +840,19 @@ export function register(app: FastifyInstance, publish: Publish) {
       summary: str(500),
       category: str(60),
       isbn: str(60),
-      purchase,
-      quantity: num(1, 200),
-      allocated: num(0, 72),
+      shelf: id,
+      tier: num(1, 6),
+      quantity: num(1, 72),
     }),
-    (c, b) => intake(c, b),
+    (c, b) => orderTitle(c, b),
   )
+  mutation('confirm-arrival', admin, obj({ id, quantity: num(1, 72), purchase }), (c, b) =>
+    arrive(c, b.id, b.quantity, b.purchase),
+  )
+  mutation('cancel-order', admin, obj({ id, reason: str(300) }), (c, b) =>
+    cancelOrder(c, b.id, b.reason),
+  )
+  mutation('withdraw-book', admin, obj({ id, reason: str(300) }), (c, b) => withdraw(c, b.id, b.reason))
   mutation('copies', admin, obj({ id, amount: num(1, 200), purchase }), (c, b) =>
     addCopies(c, b.id, b.amount, b.purchase),
   )
@@ -662,7 +871,7 @@ export function register(app: FastifyInstance, publish: Publish) {
     admin,
     obj({
       target,
-      kind: choice(taskKinds.filter((k) => !['上架', '补货', '取书', '迁移', '图书修复'].includes(k))),
+      kind: choice(taskKinds.filter((k) => !transferKinds.includes(k))),
       priority: num(1, 3),
       planned: num(1, 200),
       detail: str(450),
@@ -751,6 +960,12 @@ export function register(app: FastifyInstance, publish: Publish) {
       schema: {
         querystring: obj({
           staff: opt(id),
+          format,
+          q: opt(str(100)),
+          post: opt(choice([...workPosts])),
+          kind: opt(choice([...new Set([...shiftKinds, ...changeKinds])])),
+          state: opt(choice([...shiftStates])),
+          order: opt(choice(['asc', 'desc'])),
           from: opt(num(0, 8640000000000000)),
           until: opt(num(1, 8640000000000000)),
           page: opt(num(1, 1000000)),
@@ -758,19 +973,29 @@ export function register(app: FastifyInstance, publish: Publish) {
         }),
       },
     },
-    async (req) => {
+    async (req, reply) => {
       const q = query(req),
         changes = q.view === 'changes'
       const u = (await current(req, changes ? admin : back))!
-      return transaction((c) =>
-        shiftRecords(c, {
-          changes,
-          page: Number(q.page || 1),
-          staff: u.role === 'staff' ? u.id : q.staff,
-          from: q.from != null ? Number(q.from) : undefined,
-          until: q.until != null ? Number(q.until) : undefined,
-        }),
-      )
+      const filters = {
+        changes,
+        q: q.q,
+        post: q.post,
+        kind: q.kind,
+        state: q.state,
+        order: q.order,
+        page: Number(q.page || 1),
+        staff: u.role === 'staff' ? u.id : q.staff,
+        from: q.from != null ? Number(q.from) : undefined,
+        until: q.until != null ? Number(q.until) : undefined,
+      }
+      if (q.format === 'csv') {
+        const sql = attendanceQuery(filters)
+        return changes
+          ? streamCsv(reply, sql, changeColumns)
+          : streamCsv(reply, sql, shiftColumns(Date.now()))
+      }
+      return transaction((c) => shiftRecords(c, filters))
     },
   )
   mutation(
@@ -787,6 +1012,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       startMinute: opt(num(0, 1438)),
       endMinute: num(0, 1439),
       inherit: opt(T.Boolean()),
+      workPost: opt(choice([...workPosts])),
       skills: T.Array(choice(['图书', '维修', '巡检', '保洁']), {
         minItems: 1,
         maxItems: 4,

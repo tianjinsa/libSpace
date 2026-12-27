@@ -1,11 +1,12 @@
 import { ref } from 'vue'
 
 export type Skin = 'classic' | 'endfield-blue'
-export const skin = ref<Skin>('classic')
+const defaultSkin: Skin = 'endfield-blue'
+export const skin = ref<Skin>(defaultSkin)
 const key = 'libspace.appearance'
 
 function apply(value: string | null) {
-  skin.value = value === 'endfield-blue' ? 'endfield-blue' : 'classic'
+  skin.value = value === 'classic' ? 'classic' : defaultSkin
   const root = document.documentElement
   if (skin.value === 'classic') delete root.dataset.skin
   else root.dataset.skin = skin.value

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { computed, ref } from 'vue'
 import RequestState from '../components/RequestState.vue'
@@ -23,6 +24,9 @@ const { data, failed, load } = useQuery<Personal>(
 )
 const tabs = ['预约', '借阅', '内部取书', '问题上报']
 const tab = computed(() => (tabs.includes(String(r.query.tab)) ? String(r.query.tab) : tabs[0]))
+const exportPath = computed(
+  () => 'me?tab=' + ['bookings', 'loans', 'holds', 'issues'][tabs.indexOf(tab.value)],
+)
 const active = (b: Booking) => ['已预约', '已签到'].includes(b.status)
 const scannable = (b: Booking) =>
   b.status === '已预约' &&
@@ -48,7 +52,13 @@ function reported() {
         <PageTitle section="My records">个人记录</PageTitle>
         <p>{{ a.user?.name }} · 在这里管理预约、借阅和服务申请</p>
       </div>
-      <Button @click="router.push(a.link('study'))"><CalendarCheck />预约自习</Button>
+      <div class="actions">
+        <ExportCsv
+          :file="'个人记录-' + tab"
+          :source="exportPath"
+          :disabled="!hasItems || failed"
+        /><Button @click="router.push(a.link('study'))"><CalendarCheck />预约自习</Button>
+      </div>
     </div>
     <div v-if="stats" class="panel">
       <div class="between">

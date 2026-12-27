@@ -9,6 +9,17 @@ import { affected, availability, change, requireOpen } from './context'
 import type { Context } from './context'
 import { randomInt, timingSafeEqual } from 'node:crypto'
 
+export function missedQuery(q: string) {
+  const term = q.trim()
+  const from =
+    " FROM ls_booking b JOIN ls_user u ON u.id=b.userId WHERE b.status='未到'" +
+    (term ? ' AND (LOCATE(?,b.target)>0 OR LOCATE(?,b.userId)>0 OR LOCATE(?,u.name)>0)' : '')
+  return {
+    from,
+    sql: 'SELECT b.*,u.name studentName' + from + ' ORDER BY b.starts DESC,b.id DESC',
+    args: term ? [term, term, term] : [],
+  }
+}
 export const active = "status IN ('已预约','已签到')"
 type Student = { id: string; banUntil: number; penaltyAfter: number }
 export async function reserve(

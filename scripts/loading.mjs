@@ -149,6 +149,7 @@ try {
       })
     }
     if (key === 'books') return send({ items: [sample], total: 1, facets: [] })
+    if (key === 'shelf-contents') return send({ items: [{ ...sample, restriction: null }] })
     if (key === 'me')
       return send({ stats: { banUntil: 0 }, bookings: [], loans: [], issues: [], holds: [] })
     if (key === 'details') return send({ photos: [], shipments: [], history: [] })
@@ -209,6 +210,7 @@ try {
   // A failed query must not become the legitimate empty response on retry.
   const students = await delay('students')
   await login('admin', 'students')
+  assert.equal(await page.locator('html').getAttribute('data-skin'), 'endfield-blue')
   await page.getByText('正在加载预约行为…').waitFor()
   assert.equal(await page.getByText('暂无数据').count(), 0)
   await students.unblock()
@@ -269,10 +271,21 @@ try {
   const viewport = page.locator('.page')
   const scroll = () => viewport.evaluate((e) => e.scrollTop)
   await viewport.evaluate((e) => (e.scrollTop = 1000))
+  const secondPage = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return url.pathname === '/api/tasks' && url.searchParams.get('page') === '2'
+  })
   const pageButton = await button('下一页').boundingBox()
   await page.mouse.click(pageButton.x + pageButton.width / 2, pageButton.y + pageButton.height / 2)
+  await secondPage
   await rows.first().waitFor()
   assert.equal(await scroll(), 1000)
+  // Let the default theme finish sliding in the row before pressing its detail action.
+  await rows.nth(19).evaluate(async (row) => {
+    await document.fonts.ready
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    await Promise.all(row.getAnimations({ subtree: true }).map((animation) => animation.finished))
+  })
   await button('查看详情', rows.nth(19)).click()
   const location = await scroll()
   const modal = page.locator('.work-dialog')
@@ -301,7 +314,7 @@ try {
   assert.match(await rows.first().innerText(), /人工/)
   await button('查看详情', rows.first()).click()
   const locations = await delay('overview?', (q) => q.get('topics')?.includes('study'))
-  const tiers = await delay('books?', (q) => q.has('shelf'))
+  const tiers = await delay('shelf-contents?', (q) => q.get('id') === sample.shelf)
   await button('位置与路线', modal).click()
   await page.getByText('正在加载楼层与实时状态…').waitFor()
   assert.equal(await page.locator('.shelf-numbers').count(), 0)
@@ -334,6 +347,7 @@ try {
   const count = page.locator('.study-summary h2')
   const before = await count.innerText()
   assert.match(before, /1840 个匹配座位/)
+  assert.equal(await page.locator('.csv-action').count(), 0)
   const time = page.getByRole('combobox', { name: '开始时间', exact: true })
   assert.equal(await time.innerText(), '22:45')
   await button('选择预约').click()
@@ -344,6 +358,8 @@ try {
   assert.equal(await time.innerText(), '22:45')
   assert.equal(await count.innerText(), before)
   await page.goto(root + '/student/books')
+  await page.locator('.book-face').first().waitFor()
+  assert.equal(await page.locator('.csv-action').count(), 0)
   await page.locator('.book-face').first().click()
   await button('模拟扫码借阅').click()
   await button('确认借阅').waitFor()
@@ -373,7 +389,7 @@ try {
       const r = e.getBoundingClientRect()
       return [r.left, r.right, getComputedStyle(e).paddingInline]
     })
-  await setStyle('终末地 · 蓝')
+  await setStyle('简约凌厉')
   await page.locator('.rail nav[data-ink]').waitFor()
   await button('收起侧栏').click()
   assert.ok(await page.locator('.rail').evaluate((e) => e.offsetWidth <= 72))
@@ -466,7 +482,7 @@ try {
   await page.keyboard.press('Enter')
   await popup.waitFor({ state: 'hidden' })
   assert.notEqual(await date.innerText(), initialDay)
-  await setStyle('LibSpace 默认')
+  await setStyle('LibSpace 经典')
   assert.equal(await page.locator('html').getAttribute('data-skin'), null)
   assert.equal(await page.locator('[data-ink]').count(), 0)
   await page.reload()

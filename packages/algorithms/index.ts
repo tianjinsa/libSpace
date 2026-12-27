@@ -9,6 +9,7 @@ import {
   publicShelves,
   shelfCategory,
 } from '../spatial'
+import { placementPresets, transferKinds } from '../shared'
 import type { Overview, ShelfAllocation, User } from '../shared'
 
 export function effects(
@@ -136,7 +137,8 @@ export function tierCount(tier: number, book: ShelfAllocation, count: number) {
   return Math.max(0, Math.min(tierCapacity, count - (tier - book.tier) * tierCapacity))
 }
 export function skillFor(kind: string) {
-  if (['补货', '取书', '上架', '盘点', '迁移', '图书修复'].includes(kind)) return '图书'
+  if (transferKinds.includes(kind) || kind === '盘点' || placementPresets.some((p) => p.kind === kind))
+    return '图书'
   if (['保洁', '维修'].includes(kind)) return kind
   return '巡检'
 }

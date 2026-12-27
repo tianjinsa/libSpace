@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime } from '../../../../packages/shared/csv'
 import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, watch, nextTick, type Ref } from 'vue'
@@ -291,6 +293,19 @@ const result = computed(() =>
     )
     .sort((x, y) => x.score - y.score || x.p.id.localeCompare(y.p.id)),
 )
+function exportResources() {
+  return csvText(result.value, {
+    查询开始: () => csvTime(times.value.from),
+    查询结束: () => csvTime(times.value.to),
+    楼层: (r) => r.p.floor,
+    区域: (r) => r.area,
+    位置编号: (r) => r.p.id,
+    类型: (r) => (room.value ? '研讨室' : styleLabel(r.p)),
+    容量: (r) => r.p.capacity,
+    状态: (r) => r.state,
+    设施说明: (r) => r.notes,
+  })
+}
 const selectedItem = computed(() =>
   selected.value ? describe(selected.value, selection.value, party.value) : null,
 )
@@ -479,7 +494,14 @@ async function confirm() {
       <div class="between wrap">
         <div class="between wrap study-summary">
           <h2>{{ result.length }} 个匹配{{ room ? '房间' : '座位' }}</h2>
-          <ResultView v-model="list" />
+          <div class="row gap6">
+            <ExportCsv
+              v-if="a.role === 'admin'"
+              :file="room ? '研讨室查询' : '自习座位查询'"
+              :source="exportResources"
+              :disabled="!result.length || failed"
+            /><ResultView v-model="list" />
+          </div>
         </div>
         <div class="time-key">
           <span>可选</span><span>本次</span><span>已占用</span

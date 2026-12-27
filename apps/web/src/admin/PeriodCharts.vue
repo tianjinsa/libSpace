@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime } from '../../../../packages/shared/csv'
 import { vIndicator } from '../endfield/indicator'
 import { computed } from 'vue'
 import {
@@ -13,7 +15,18 @@ import {
 } from 'lucide-vue-next'
 import { useApp, bookingStates, hour } from '../store'
 import type { Breakdown, PeriodReport, Split, Finished } from '../../../../packages/shared/operations'
-import { count, number, ratio, minutes, hourLabel, twoDigits, dayLabel, type Drill } from './report'
+import {
+  sourceNames,
+  dateKey,
+  count,
+  number,
+  ratio,
+  minutes,
+  hourLabel,
+  twoDigits,
+  dayLabel,
+  type Drill,
+} from './report'
 import TrendBars from './TrendBars.vue'
 const props = defineProps<{ report: PeriodReport }>()
 const byDay = defineModel<boolean>('byDay', { required: true })
@@ -111,6 +124,18 @@ const taskRows = computed(() =>
         .reverse()
     : props.report.kinds.map((k) => ({ ...k, label: k.kind, filter: { kind: k.kind } })),
 )
+function exportEfficiency() {
+  return csvText<(typeof taskRows.value)[number]>(taskRows.value, {
+    起始时间: () => csvTime(props.report.from),
+    统计截至: () => csvTime(props.report.through),
+    来源: () => sourceNames[props.report.source],
+    [byDay.value ? '日期' : '类型']: (r) => ('date' in r.filter ? dateKey(r.filter.date) : r.label),
+    完成单数: (r) => r.total,
+    '平均结单耗时（分钟）': (r) => (r.total ? (r.elapsed / r.total / 60000).toFixed(2) : ''),
+    逾期单数: (r) => r.overdue,
+    '逾期率（%）': (r) => (r.total ? ((r.overdue * 100) / r.total).toFixed(2) : ''),
+  })
+}
 const mostTasks = computed(() => Math.max(1, ...taskRows.value.map((row) => row.total)))
 const noData = computed(
   () => !completed.value && !count(bookings.value) && !count(used.value) && !count(loans.value),
@@ -229,9 +254,12 @@ const colors = ['#467ae5', '#6d5eea', '#10a492', '#94a3b8', '#e29438', '#c07da2'
       <section class="panel">
         <div class="between wrap">
           <h2>后勤结单效率</h2>
-          <div v-indicator class="grouping">
-            <button :aria-pressed="!byDay" @click="byDay = false">按类型</button>
-            <button :aria-pressed="byDay" @click="byDay = true">按日期</button>
+          <div class="grouping-tools row gap6">
+            <ExportCsv file="后勤结单效率" :source="exportEfficiency" :disabled="!completed" />
+            <div v-indicator class="grouping">
+              <button :aria-pressed="!byDay" @click="byDay = false">按类型</button>
+              <button :aria-pressed="byDay" @click="byDay = true">按日期</button>
+            </div>
           </div>
         </div>
         <small>从创建计至完成，按完成日归组。逾期率按超出截止时间的结单数占全部结单数计算。</small>

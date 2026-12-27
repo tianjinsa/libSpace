@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
 import { computed, watch, ref, nextTick } from 'vue'
 import { MapPin, ArrowUpRight } from 'lucide-vue-next'
 import { useApp, formatTime, day, byId } from '../store'
@@ -18,7 +19,7 @@ const page = defineModel<number>('page', { required: true })
 const a = useApp()
 const metric = computed(() => props.drill.filter.metric)
 const tasks = computed(() => metric.value === 'completed' || metric.value === 'overdue')
-const { data, failed, load } = useQuery<OperationRecords>(() => {
+const { data, failed, load, path } = useQuery<OperationRecords>(() => {
   const { source, from, until, through } = props.report
   return (
     'analytics/records?' +
@@ -69,6 +70,7 @@ watch(data, (value) => {
       <span>{{ dateKey(report.from) }} 至 {{ dateKey(report.until - day) }}</span>
       <span v-if="report.through < report.until">截至 {{ formatTime(report.through) }}</span>
       <strong v-if="data">共 {{ number(data.total) }} 条</strong>
+      <ExportCsv :file="'运营统计-' + drill.label" :source="path" :disabled="!data?.total || failed" />
     </div>
     <RequestState v-if="!data" label="业务明细" :failed="failed" @retry="load" />
     <div v-else-if="!data.total" class="muted empty">所选条件下暂无业务记录</div>

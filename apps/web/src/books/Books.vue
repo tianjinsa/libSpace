@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, defineAsyncComponent, watch } from 'vue'
 import RequestState from '../components/RequestState.vue'
@@ -15,6 +16,8 @@ import {
   Library,
   Route,
   PackagePlus,
+  ClipboardList,
+  Trash2,
   Boxes,
   ChevronRight,
   BookMarked,
@@ -27,6 +30,7 @@ import type { Book } from '../store'
 const Machine = defineAsyncComponent(() => import('./Machine.vue'))
 const machine = ref<Book>()
 const list = useListView('books')
+const BookFlows = defineAsyncComponent(() => import('./BookFlows.vue'))
 const Manager = defineAsyncComponent(() => import('./Manager.vue'))
 const a = useApp(),
   route = useRoute(),
@@ -34,6 +38,7 @@ const a = useApp(),
   admin = computed(() => a.role === 'admin')
 const {
   form,
+  exportPath,
   yearError,
   items,
   page,
@@ -115,9 +120,46 @@ async function take(b: Book, hold: boolean) {
   )
     selected.value = undefined
 }
+function requestWithdrawal() {
+  reason.value = ''
+  retiring.value = selected.value
+}
 function manage(b?: Book) {
   managedBook.value = b
   manager.value = true
+}
+const flowGeneration = ref(0)
+const flows = computed(() => admin.value && route.query.flow === '1')
+const retiring = ref<Book>()
+const reason = ref('')
+const blockers = computed(() => {
+  const b = retiring.value
+  if (!b) return []
+  return [
+    b.borrowed && b.borrowed + ' 册尚未归还，请先办理归还或遗失手续。',
+    b.held && b.held + ' 册已预留或待领取，请先办结取书和归还。',
+    b.damaged && b.damaged + ' 册暂不可用，请先办结维修或核销。',
+    b.incoming + b.pending && '有上架或补货任务，请先完成或取消。',
+  ].filter(Boolean)
+})
+function openFlows() {
+  selected.value = undefined
+  manager.value = false
+  retiring.value = undefined
+  flowGeneration.value++
+  void router.push(a.link('books', { flow: '1' }))
+}
+async function withdraw() {
+  const b = retiring.value
+  if (!b || blockers.value.length || !reason.value.trim()) return
+  if (
+    await a.act(
+      'withdraw-book',
+      { id: b.id, reason: reason.value.trim() },
+      b.available ? '已停止流通，已生成下架入库任务' : '没有在架副本，已完成撤藏',
+    )
+  )
+    openFlows()
 }
 function done() {
   manager.value = false
@@ -126,7 +168,8 @@ function done() {
 }
 </script>
 <template>
-  <div class="content paged catalogue">
+  <BookFlows v-if="flows" :key="flowGeneration" @create="manage()" />
+  <div v-else class="content paged catalogue">
     <div class="section-head">
       <div>
         <PageTitle section="Catalogue">{{ admin ? '馆藏管理' : '图书检索' }}</PageTitle>
@@ -138,18 +181,24 @@ function done() {
           }}
         </p>
       </div>
-      <div v-if="admin" class="actions">
-        <Button outlined size="small" severity="secondary" @click="router.push(a.link('trace'))"
+      <div v-if="a.role !== 'kiosk'" class="actions">
+        <Button
+          v-if="admin"
+          outlined
+          size="small"
+          severity="secondary"
+          @click="router.push(a.link('trace'))"
           >资产追溯</Button
-        ><Button size="small" @click="manage()"><PackagePlus />新书入库</Button>
+        ><Button v-if="admin" size="small" outlined @click="openFlows"><ClipboardList />馆藏流转</Button>
+        <Button v-if="admin" size="small" @click="manage()"><PackagePlus />新增图书</Button>
+        <Button
+          v-if="a.role === 'student'"
+          outlined
+          severity="secondary"
+          @click="router.push(a.link('records', { tab: '借阅' }))"
+          ><BookMarked />我的借阅</Button
+        >
       </div>
-      <Button
-        v-if="a.role === 'student'"
-        outlined
-        severity="secondary"
-        @click="router.push(a.link('records', { tab: '借阅' }))"
-        ><BookMarked />我的借阅</Button
-      >
     </div>
     <div class="catalogue-body" :class="{ split: !comparison }">
       <CatalogueSearch
@@ -165,15 +214,28 @@ function done() {
         @update="update"
         @search="search"
         @clear="clearFilter"
-        ><ResultView v-model="list"
-      /></CatalogueSearch>
+        ><div class="row gap6">
+          <ExportCsv
+            v-if="admin"
+            :file="grouped ? '馆藏检索-合并同名' : '馆藏检索'"
+            :source="exportPath"
+            :disabled="!ready || !total || paging"
+          /><ResultView v-model="list" /></div
+      ></CatalogueSearch>
       <div v-else class="comparison-head panel">
         <Button text size="small" @click="previous"><ArrowLeft />返回检索结果</Button>
         <h2>《{{ comparison.title }}》</h2>
         <span class="grow"
           ><template v-if="ready">符合当前条件的 {{ total }} 个版本</template></span
         >
-        <ResultView v-model="list" />
+        <div class="row gap6">
+          <ExportCsv
+            v-if="admin"
+            :file="grouped ? '馆藏检索-合并同名' : '馆藏检索'"
+            :source="exportPath"
+            :disabled="!ready || !total || paging"
+          /><ResultView v-model="list" />
+        </div>
       </div>
       <section
         ref="resultArea"
@@ -308,7 +370,7 @@ function done() {
   </div>
   <Dialog
     modal
-    :visible="!!selected && !manager"
+    :visible="!!selected && !manager && !retiring && !flows"
     header="馆藏详情"
     class="book-dialog"
     @update:visible="selected = undefined"
@@ -398,6 +460,7 @@ function done() {
       </div>
       <div v-if="admin" class="actions">
         <Button @click="manage(selected)"><Boxes />分配位置与管理副本</Button>
+        <Button outlined severity="danger" @click="requestWithdrawal"><Trash2 />删除图书</Button>
         <RouterLink :to="a.link('trace', { tab: 'receipts', bookId: selected.id })">采购批次</RouterLink>
         <RouterLink :to="a.link('trace', { tab: 'loans', bookId: selected.id })">借阅履历</RouterLink>
       </div>
@@ -436,7 +499,61 @@ function done() {
     @close="machine = undefined"
     @done="machineDone"
   />
-  <Manager v-if="manager" :book="managedBook" @close="done" />
+  <Manager v-if="manager" :book="managedBook" @ordered="openFlows" @close="done" />
+  <Dialog
+    :visible="!!retiring"
+    header="删除图书 · 撤藏入库"
+    modal
+    @update:visible="retiring = undefined"
+  >
+    <form v-if="retiring" class="form" @submit.prevent="withdraw">
+      <h2>《{{ retiring.title }}》</h2>
+      <small>{{ retiring.author }} · {{ retiring.isbn }} · {{ location(retiring) }}</small>
+      <div class="note stack gap6" v-if="blockers.length">
+        <b>请先办结以下事项，再重新发起撤藏</b>
+        <span v-for="item in blockers" :key="String(item)">{{ item }}</span>
+        <RouterLink :to="a.link('trace', { tab: 'loans', bookId: retiring.id })"
+          >核对借阅记录</RouterLink
+        >
+      </div>
+      <template v-else>
+        <div class="note warn stack gap6">
+          <b>确认后停止本版本的公开借阅和内部取书。</b>
+          <span v-if="retiring.available"
+            >馆员需从原架取下
+            {{ retiring.available }}
+            册。搬运完成后才释放架位、计入内部书库。完成前可在任务中取消撤藏。</span
+          >
+          <span v-else>本书没有公开在架副本，将直接完成撤藏。</span>
+          <span
+            >已在内部书库的
+            {{ retiring.storage }} 册保留原位。采购、借阅和副本记录可在资产追溯中查阅。</span
+          >
+        </div>
+        <label
+          >撤藏原因<Textarea
+            required
+            v-model.trim="reason"
+            maxlength="300"
+            rows="3"
+            placeholder="填写审批依据或撤藏原因"
+        /></label>
+      </template>
+      <div class="actions">
+        <Button type="button" severity="secondary" outlined @click="retiring = undefined"
+          >返回详情</Button
+        >
+        <Button
+          v-if="!blockers.length"
+          type="submit"
+          severity="danger"
+          :disabled="!reason.trim()"
+          :loading="a.pending"
+          >{{ retiring.available ? '确认撤藏并安排下架' : '确认撤藏' }}</Button
+        >
+      </div>
+    </form>
+  </Dialog>
 </template>
 <style scoped>
 .catalogue-results > :deep(.request-state) {

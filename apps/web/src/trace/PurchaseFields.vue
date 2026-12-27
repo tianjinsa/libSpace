@@ -6,7 +6,7 @@ import { money } from '../../../../packages/shared/trace'
 import type { PurchaseDraft } from './ui'
 import { useQuery } from '../components/useQuery'
 const draft = defineModel<PurchaseDraft>({ required: true })
-defineProps<{ qty: number }>()
+defineProps<{ qty: number; unit?: '件' | '册' }>()
 const price = computed({
   get: () => (draft.value.unitCents == null ? null : draft.value.unitCents / 100),
   set: (v: number | null) => (draft.value.unitCents = v == null ? null : Math.round(v * 100)),
@@ -73,7 +73,7 @@ const vendors = useQuery<string[]>(() => 'ledger/vendors').data
         placeholder="规格、验收情况或异常说明"
     /></label>
     <div class="between">
-      <small>本次入库 {{ qty }} 件</small
+      <small>本次入库 {{ qty }} {{ unit ?? '件' }}</small
       ><strong>合计 {{ draft.unitCents == null ? '—' : money(qty * draft.unitCents) }}</strong>
     </div>
     <small>同一供应商、同批次、同一品种合并登记一次。系统自动记录经办人和入库时间。</small>

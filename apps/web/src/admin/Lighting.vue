@@ -50,12 +50,9 @@ const summary = computed(() => {
       </button>
     </div>
     <section class="panel" :aria-label="floor.name + '分区开关'">
-      <div class="between">
-        <h2>
-          {{ floor.name }}<small>{{ zones.length }} 个分区</small>
-        </h2>
-        <small>切换后自动保存</small>
-      </div>
+      <h2>
+        {{ floor.name }}<small>{{ zones.length }} 个分区</small>
+      </h2>
       <div class="head" aria-hidden="true">
         <span>功能分区</span>
         <div><span>照明</span><span>区域供电</span><span>有电座位 / 插座席</span></div>

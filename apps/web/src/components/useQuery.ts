@@ -76,5 +76,5 @@ export function useQuery<T>(
     disposed = true
     clearTimeout(timer)
   })
-  return { data, loading, failed, fetching, load }
+  return { data, loading, failed, fetching, load, path: query }
 }

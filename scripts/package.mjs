@@ -154,7 +154,8 @@ for (const kind of targets) {
     'apps/server/dist/cli.js',
     'apps/server/node_modules/mysql2/package.json',
     'apps/server/node_modules/fastify/package.json',
-    'database/migrations/015_ledger_integrity.sql',
+    'database/migrations/016_attendance_posts.sql',
+    'database/migrations/017_book_flow.sql',
     'THIRD_PARTY_NOTICES.txt',
     ...(panel
       ? [

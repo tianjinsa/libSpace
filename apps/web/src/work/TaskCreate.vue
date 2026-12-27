@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive, watch, computed } from 'vue'
 import DatePicker from 'primevue/datepicker'
-import { useApp, floors, places, isFixture, taskKinds, skillFor } from '../store'
+import {
+  useApp,
+  floors,
+  places,
+  isFixture,
+  taskKinds,
+  skillFor,
+  placementPresets,
+  transferKinds,
+} from '../store'
 import RequestState from '../components/RequestState.vue'
 import { useWork } from './data'
 const props = defineProps<{ target?: string }>()
 const emit = defineEmits<{ created: []; close: [] }>()
 const a = useApp()
 const { info, loading, failed, load } = useWork(undefined, 'team')
-const categories = taskKinds.filter((k) => !['上架', '取书', '迁移', '补货', '图书修复'].includes(k))
+const categories = taskKinds.filter((k) => !transferKinds.includes(k))
 const create = reactive({
   target: props.target || '',
   kind: '巡检',
@@ -19,22 +28,37 @@ const create = reactive({
   assignee: undefined as string | undefined,
 })
 const due = ref<Date | null>(null)
-const options = [
+const allPlaces = [
   { id: 'ALL', label: '全馆' },
   ...floors.map((p) => ({ id: p.id, label: p.id + ' · ' + p.name })),
   ...places
     .filter((p) => !isFixture(p) && p.kind !== 'door')
     .map((p) => ({ id: p.id, label: p.id + ' · ' + p.name })),
 ]
+const preset = computed(() => placementPresets.find((p) => p.kind === create.kind))
+const options = computed(() =>
+  preset.value ? allPlaces.filter((p) => preset.value!.zones.includes(p.id)) : allPlaces,
+)
+const suggested = computed(() =>
+  placementPresets.filter((p) => !props.target || p.zones.includes(props.target)),
+)
 const workersFor = (kind: string) =>
   info.value.workers.filter((w) => !w.bot && w.skills.split(',').includes(skillFor(kind)))
 
 watch(
   () => create.kind,
-  () => (create.assignee = undefined),
+  (_, prev) => {
+    create.assignee = undefined
+    const previous = placementPresets.find((p) => p.kind === prev)
+    if (!create.detail.trim() || create.detail === previous?.detail)
+      create.detail = preset.value?.detail ?? ''
+    if (!options.value.some((p) => p.id === create.target)) create.target = ''
+    if (!create.target && props.target && options.value.some((p) => p.id === props.target))
+      create.target = props.target
+  },
 )
 async function submitNew() {
-  if (!options.some((p) => p.id === create.target) || !create.detail.trim()) {
+  if (!options.value.some((p) => p.id === create.target) || !create.detail.trim()) {
     a.say('请选择关联位置并填写执行要求', true)
     return
   }
@@ -53,6 +77,22 @@ async function submitNew() {
 <template>
   <Dialog :visible="true" @update:visible="emit('close')" header="新建后勤任务" modal>
     <form class="form" @submit.prevent="submitNew">
+      <div v-if="suggested.length" class="stack gap6">
+        <b>馆员摆放预设</b>
+        <div class="actions">
+          <Button
+            v-for="p in suggested"
+            :key="p.kind"
+            type="button"
+            size="small"
+            :outlined="create.kind !== p.kind"
+            :aria-pressed="create.kind === p.kind"
+            @click="create.kind = p.kind"
+            >{{ p.kind }}</Button
+          >
+        </div>
+        <small v-if="preset">请核对区域和册数。陈列整理只记录执行结果，不调整馆藏副本库存。</small>
+      </div>
       <label
         >关联位置（必选）<Select
           v-model="create.target"
@@ -64,7 +104,7 @@ async function submitNew() {
           filter
           option-label="label"
           option-value="id"
-          :virtual-scroller-options="{ itemSize: 40 }"
+          :virtual-scroller-options="preset ? undefined : { itemSize: 40 }"
       /></label>
       <div class="two">
         <label>任务类型<Select v-model="create.kind" :options="categories" /></label>

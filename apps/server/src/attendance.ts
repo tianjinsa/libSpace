@@ -2,7 +2,10 @@ import {
   attendancePageSize,
   type WorkHours,
   type AttendanceHistory,
-  type ScheduleChange,
+  type AttendanceQuery,
+  type AttendanceShift,
+  type AttendanceChange,
+  shiftTimes,
   libraryDay,
   day,
   minute,
@@ -13,15 +16,17 @@ import {
 } from '../../../packages/shared'
 import { ensure, exec, insert, notice, one, rows, uid, type Conn } from './db'
 import { change, type Context } from './context'
+import { csvTime, type CsvColumns } from '../../../packages/shared/csv'
 import { assignPending } from './dispatch'
 
 const readShift = (c: Conn, id: string) =>
   one<Shift>(c, 'SELECT * FROM ls_shift WHERE activeUser=?', [id])
 async function workHours(c: Conn, id: string) {
-  const hours = await one<WorkHours & { independent: number }>(
+  const hours = await one<WorkHours & { independent: number; workPost: string }>(
     c,
     `SELECT COALESCE(s.startMinute,d.startMinute) startMinute,COALESCE(s.endMinute,d.endMinute) endMinute,
-   s.userId IS NOT NULL independent FROM ls_shift_default d LEFT JOIN ls_schedule s ON s.userId=? WHERE d.id=1`,
+   COALESCE(u.workPost,'未设置') workPost, s.userId IS NOT NULL independent
+    FROM ls_shift_default d JOIN ls_user u ON u.id=? LEFT JOIN ls_schedule s ON s.userId=u.id WHERE d.id=1`,
     [id],
   )
   ensure(hours, '未配置全馆工作时间')
@@ -127,6 +132,7 @@ export async function punch(ctx: Context, action: string, minutes = 60) {
       id: uid(),
       userId: id,
       started: now,
+      workPost: hours.workPost,
       plannedStart: extra ? null : start,
       scheduleKind: extra ? '单独加班' : hours.independent ? '个人班次' : '全馆班次',
       planned,
@@ -178,7 +184,14 @@ export async function globalSchedule(ctx: Context, hours: WorkHours) {
 }
 export async function schedule(
   ctx: Context,
-  b: { id: string; startMinute?: number; endMinute: number; inherit?: boolean; skills: string[] },
+  b: {
+    id: string
+    startMinute?: number
+    endMinute: number
+    inherit?: boolean
+    workPost?: string
+    skills: string[]
+  },
 ) {
   const { c } = ctx,
     { id, skills } = b
@@ -198,30 +211,29 @@ export async function schedule(
       [id, start, end, start, end],
     )
   }
-  if (
-    b.inherit
-      ? prev.independent
-      : !prev.independent || prev.startMinute !== start || prev.endMinute !== end
-  ) {
+  const workPost = b.workPost ?? prev.workPost
+  const rescheduled = b.inherit
+    ? prev.independent
+    : !prev.independent || prev.startMinute !== start || prev.endMinute !== end
+  if (rescheduled || prev.workPost !== workPost) {
     const { startMinute, endMinute } = await workHours(c, id)
     await insert(c, 'schedule_change', {
       actor: ctx.user.id,
       userId: id,
       created: ctx.now,
-      kind: b.inherit ? '恢复全馆' : '个人班次',
+      kind: !rescheduled ? '岗位调整' : b.inherit ? '恢复全馆' : '个人班次',
+      previousPost: prev.workPost !== workPost ? prev.workPost : null,
+      workPost,
       startMinute,
       endMinute,
     })
   }
-  await exec(c, 'UPDATE ls_user SET skills=? WHERE id=?', [skills.join(','), id])
+  await exec(c, 'UPDATE ls_user SET skills=?,workPost=? WHERE id=?', [skills.join(','), workPost, id])
   change(ctx, 'staff', 'attendance')
   await assignPending(ctx)
 }
-export async function shiftRecords(
-  c: Conn,
-  q: { staff?: string; from?: number; until?: number; changes?: boolean; page: number },
-): Promise<AttendanceHistory> {
-  const { changes, staff, from, until, page } = q
+export function attendanceQuery(q: AttendanceQuery) {
+  const { changes, staff, from, until } = q
   ensure(from == null || until == null || from < until, '起始日期不能晚于结束日期', 400)
   const at = changes ? 's.created' : 's.started',
     table = changes ? 'ls_schedule_change' : 'ls_shift'
@@ -230,6 +242,33 @@ export async function shiftRecords(
   if (staff) {
     filters.push('s.userId=?')
     args.push(staff)
+  }
+  if (q.q?.trim()) {
+    filters.push('(LOCATE(?,s.userId)>0 OR LOCATE(?,u.name)>0)')
+    args.push(q.q.trim(), q.q.trim())
+  }
+  // A pre-migration shift has no recorded post. Its fallback is labelled in the UI and CSV.
+  if (q.post) {
+    filters.push(
+      "(s.workPost=? OR (s.workPost IS NULL AND s.userId IS NOT NULL AND COALESCE(u.workPost,'未设置')=?))",
+    )
+    args.push(q.post, q.post)
+  }
+  if (q.kind) {
+    if (!changes && q.kind === '历史班次') filters.push('s.scheduleKind IS NULL')
+    else if (changes && q.kind === '岗位调整') filters.push('s.previousPost IS NOT NULL')
+    else {
+      filters.push(changes ? 's.kind=?' : 's.scheduleKind=?')
+      args.push(q.kind)
+    }
+  }
+  if (q.state && !changes) {
+    if (q.state === '在岗' || q.state === '休息')
+      filters.push('s.ended IS NULL AND s.resting IS ' + (q.state === '休息' ? 'NOT ' : '') + 'NULL')
+    else {
+      filters.push('s.ended IS NOT NULL AND s.reason=?')
+      args.push(q.state)
+    }
   }
   if (from != null) {
     filters.push(at + '>=?')
@@ -240,23 +279,72 @@ export async function shiftRecords(
     args.push(until)
   }
   const where = filters.length ? ' WHERE ' + filters.join(' AND ') : ''
-  const { total } = await one<{ total: number }>(
-    c,
-    'SELECT COUNT(*) total FROM ' + table + ' s' + where,
-    args,
-  )
-  const tail = where + ' ORDER BY ' + at + ' DESC,s.id DESC LIMIT ? OFFSET ?'
-  args.push(attendancePageSize, (page - 1) * attendancePageSize)
+  const dir = q.order === 'asc' ? 'ASC' : 'DESC'
+  const source =
+    ' FROM ' +
+    table +
+    ' s LEFT JOIN ls_user u ON u.id=s.userId' +
+    (changes ? ' LEFT JOIN ls_user h ON h.id=s.actor' : '') +
+    where
+  const sql =
+    'SELECT s.*,u.name staffName,u.workPost currentPost' +
+    (changes ? ',h.name actorName' : '') +
+    source +
+    ' ORDER BY ' +
+    at +
+    ' ' +
+    dir +
+    ',s.id ' +
+    dir
+  return { sql, args, source }
+}
+export async function shiftRecords(c: Conn, q: AttendanceQuery): Promise<AttendanceHistory> {
+  const { sql, source, args } = attendanceQuery(q)
+  const { total } = await one<{ total: number }>(c, 'SELECT COUNT(*) total' + source, args)
+  const tail = sql + ' LIMIT ? OFFSET ?'
+  args.push(attendancePageSize, (q.page - 1) * attendancePageSize)
   return {
     total,
-    shifts: changes ? [] : await rows<Shift>(c, 'SELECT s.* FROM ls_shift s' + tail, args),
-    changes: changes
-      ? await rows<ScheduleChange>(
-          c,
-          'SELECT s.*,u.name actorName FROM ls_schedule_change s JOIN ls_user u ON u.id=s.actor' + tail,
-          args,
-        )
-      : [],
+    shifts: q.changes ? [] : await rows<AttendanceShift>(c, tail, args),
+    changes: q.changes ? await rows<AttendanceChange>(c, tail, args) : [],
+  }
+}
+
+const hm = (n: number) =>
+  String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')
+const person: CsvColumns<AttendanceShift | AttendanceChange> = {
+  工号: (r) => r.userId,
+  员工: (r) => (r.userId ? r.staffName : '全馆'),
+  工作岗位: (r) => (r.userId ? (r.workPost ?? r.currentPost ?? '未设置') : ''),
+  岗位依据: (r) => (!r.userId ? '' : r.workPost ? '当时岗位' : '参考现岗'),
+}
+export const changeColumns: CsvColumns<AttendanceChange> = {
+  记录号: (r) => r.id,
+  变更时间: (r) => csvTime(r.created),
+  ...person,
+  原岗位: (r) => r.previousPost,
+  变更类型: (r) => r.kind,
+  上班时间: (r) => hm(r.startMinute),
+  下班时间: (r) => hm(r.endMinute),
+  操作人工号: (r) => r.actor,
+  操作人: (r) => r.actorName,
+}
+export function shiftColumns(now: number): CsvColumns<AttendanceShift> {
+  const seconds = (n: number) => Math.floor(n / 1000)
+  return {
+    班次编号: (r) => r.id,
+    ...person,
+    班次: (r) => r.scheduleKind || '历史班次',
+    计划上班: (r) => csvTime(r.plannedStart),
+    计划下班: (r) => (r.scheduleKind === '单独加班' ? '' : csvTime(r.planned)),
+    最晚下班: (r) => csvTime(r.untilAt),
+    上班时间: (r) => csvTime(r.started),
+    下班时间: (r) => csvTime(r.ended),
+    状态: (r) => r.reason || (r.resting ? '休息' : '在岗'),
+    '净工时（秒）': (r) => seconds(shiftTimes(r, now).workMs),
+    '休息（秒）': (r) => seconds(shiftTimes(r, now).restMs),
+    '其中加班（秒）': (r) => seconds(shiftTimes(r, now).extraMs),
+    下班暂停任务数: (r) => r.stopped,
   }
 }
 
@@ -284,16 +372,15 @@ export async function attendance(c: Conn, days: number, staff?: string): Promise
       'GROUP BY u.id ORDER BY u.id',
     args,
   )
-  for (const t of totals) {
-    t.workMs = t.extraMs = t.shifts = 0
-    for (const s of shifts)
-      if (s.userId === t.userId) {
-        const end = s.ended ?? Math.min(at, s.untilAt)
-        const breaks = rest(s, end)
-        t.shifts++
-        t.workMs += Math.max(0, end - s.started - breaks.restMs)
-        t.extraMs += Math.max(0, end - s.planned - breaks.restExtra)
-      }
+  const byUser = new Map(totals.map((t) => [t.userId, t]))
+  for (const t of totals) t.workMs = t.extraMs = t.shifts = 0
+  for (const s of shifts) {
+    const t = byUser.get(s.userId)
+    if (!t) continue
+    const { workMs, extraMs } = shiftTimes(s, at)
+    t.shifts++
+    t.workMs += workMs
+    t.extraMs += extraMs
   }
   return { at, from, totals, history: shifts.slice(0, 100) }
 }

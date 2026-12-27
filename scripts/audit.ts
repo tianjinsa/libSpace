@@ -18,6 +18,15 @@ try {
       "SELECT COUNT(*) n FROM (SELECT b.id FROM ls_book b JOIN ls_copy c ON c.bookId=b.id WHERE c.status='公开在架' GROUP BY b.id HAVING COUNT(*)>MAX(b.allocated)) a",
     上架或补货副本关联错误:
       "SELECT COUNT(*) n FROM ls_copy c LEFT JOIN ls_task t ON t.id=c.shelvingTask WHERE (c.status='待上架' AND t.id IS NULL) OR (t.id IS NOT NULL AND (t.status IN ('已取消','已完成') OR t.bookId<>c.bookId OR c.reservedFor IS NOT NULL OR (t.kind='补货' AND c.status<>'内部在库') OR (t.kind='上架' AND c.status<>'待上架')))",
+    馆藏流转与副本状态不符: `SELECT COUNT(*) n FROM ls_book_flow f JOIN ls_book b ON b.id=f.bookId
+      LEFT JOIN ls_task t ON t.id=f.taskId LEFT JOIN ls_receipt p ON p.id=f.receiptId
+      WHERE (f.stage='待到货' AND (b.allocated<>f.planned OR EXISTS(SELECT 1 FROM ls_copy WHERE bookId=f.bookId)))
+      OR (f.stage IN ('待到货','待上架','待下架') AND NOT(b.shelf<=>f.shelf))
+      OR (f.stage IN ('待上架','待下架') AND (t.id IS NULL OR t.status IN ('已完成','已取消') OR t.bookId<>f.bookId
+         OR t.planned<>(SELECT COUNT(*) FROM ls_copy WHERE shelvingTask=f.taskId)))
+      OR (f.receiptId IS NOT NULL AND (p.qty<>t.planned OR p.bookId<>f.bookId))
+      OR (f.stage='已撤藏' AND (b.shelf IS NOT NULL OR EXISTS(SELECT 1 FROM ls_copy WHERE bookId=f.bookId
+        AND (status NOT IN ('内部在库','已注销') OR reservedFor IS NOT NULL OR shelvingTask IS NOT NULL))))`,
     备品库存负数: 'SELECT COUNT(*) n FROM ls_supply WHERE qty<0',
     补库审批与到货不符: `SELECT COUNT(*) n FROM ls_replenishment a LEFT JOIN
      (SELECT requisitionId, SUM(qty) received FROM ls_receipt WHERE requisitionId IS NOT NULL GROUP BY requisitionId) p ON p.requisitionId=a.id

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExportCsv from '../components/ExportCsv.vue'
+import { csvText, csvTime } from '../../../../packages/shared/csv'
 import { computed, watch, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import RequestState from '../components/RequestState.vue'
@@ -108,6 +110,17 @@ function locate(i: number) {
   const id = totals.value?.hot[i]?.shelf
   if (id) a.locate(id)
 }
+function exportUsage() {
+  return csvText(stats.value!.usage, {
+    快照时间: () => csvTime(data.value!.at),
+    楼层: (r) => r.floor,
+    使用中: (r) => r.occupied,
+    已预约: (r) => r.reserved,
+    空闲: (r) => r.free,
+    停用: (r) => r.blocked,
+    总计: (r) => r.capacity,
+  })
+}
 </script>
 <template>
   <template v-if="data">
@@ -135,7 +148,14 @@ function locate(i: number) {
   <section v-if="stats" class="panel floor-usage">
     <div class="between wrap">
       <h2>各层自习资源</h2>
-      <small>当前时段 · 八层按房间统计</small>
+      <div class="row gap6">
+        <small>当前时段 · 八层按房间统计</small
+        ><ExportCsv
+          file="楼层自习资源快照"
+          :source="exportUsage"
+          :disabled="!data?.stats.usage.length || failed"
+        />
+      </div>
     </div>
     <div class="usage-grid muted">
       <span>楼层</span><span>使用中</span><span>已预约</span><span>空闲</span><span>停用</span
