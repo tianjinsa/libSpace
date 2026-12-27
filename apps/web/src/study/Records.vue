@@ -8,6 +8,9 @@ import { CalendarCheck, ScanLine, MapPin, NotebookTabs } from 'lucide-vue-next'
 import { bookingStatus, useApp, formatTime, minute } from '../store'
 import type { Personal, Booking, Loan } from '../store'
 import Machine from '../books/Machine.vue'
+import LossAction from '../trace/LossAction.vue'
+import { money } from '../../../../packages/shared/trace'
+const reporting = ref<Loan>()
 const returning = ref<Loan>()
 import Scanner from './Scanner.vue'
 const a = useApp(),
@@ -33,6 +36,10 @@ const hasItems = computed(
     [data.value.bookings, data.value.loans, data.value.holds, data.value.issues][tabs.indexOf(tab.value)]
       .length,
 )
+function reported() {
+  reporting.value = undefined
+  load()
+}
 </script>
 <template>
   <section class="content records">
@@ -118,7 +125,7 @@ const hasItems = computed(
         </article>
       </template>
       <template v-else-if="tab === '借阅'">
-        <div v-if="data.loans.some((l) => !l.returned)" class="note stack gap6">
+        <div v-if="data.loans.some((l) => !l.returned && !l.lostAt)" class="note stack gap6">
           <strong>一层自助借还机</strong>
           <span
             >点击对应图书的“自助归还”，出示身份码并将书放入感应区。系统模拟读取 RFID
@@ -131,14 +138,66 @@ const hasItems = computed(
             <RouterLink :to="a.link('books', { id: l.bookId })"
               ><h3>{{ l.title }}</h3></RouterLink
             ><Tag
-              :value="l.returned ? '已归还' : a.now > l.due ? '已超期' : '借阅中'"
-              :severity="l.returned ? 'secondary' : a.now > l.due ? 'danger' : 'info'"
+              :value="
+                l.returned
+                  ? '已归还'
+                  : l.lostAt
+                    ? '遗失 · ' + l.lossStatus
+                    : l.lossStatus === '待核实'
+                      ? '遗失待核实'
+                      : a.now > l.due
+                        ? '已超期'
+                        : '借阅中'
+              "
+              :severity="
+                l.returned
+                  ? 'secondary'
+                  : l.lossStatus === '待赔付'
+                    ? 'danger'
+                    : l.lostAt
+                      ? 'secondary'
+                      : l.lossStatus === '待核实'
+                        ? 'warn'
+                        : a.now > l.due
+                          ? 'danger'
+                          : 'info'
+              "
             />
           </div>
           <small>副本 {{ l.copyId }} · {{ formatTime(l.created) }} 借出</small>
-          <div class="between">
-            <span>{{ l.returned ? '归还' : '应还' }}时间 {{ formatTime(l.returned ?? l.due) }}</span>
-            <Button v-if="!l.returned" :disabled="a.pending" @click="returning = l">自助归还</Button>
+          <div v-if="l.lossStatus && !l.returned" class="note stack gap6">
+            <span v-if="l.lossStatus === '待核实'"
+              >已提交遗失申报。核实前如已找到原书，可直接自助归还。</span
+            >
+            <span v-else-if="l.lossStatus === '已驳回'"
+              >申报已驳回 · {{ l.lossNote }}。借阅仍有效，请按时归还。</span
+            >
+            <template v-else>
+              <span>核定赔偿 {{ money(l.compensation) }} · 罚款 {{ money(l.fine) }}</span>
+              <b v-if="l.lossStatus === '待赔付'"
+                >应收 {{ money((l.compensation || 0) + (l.fine || 0)) }}，请到服务台线下办理。</b
+              >
+              <span v-else>{{ l.lossStatus }} · 无待收款</span>
+              <small>若找回原书，请交服务台核对副本并办理入库。</small>
+            </template>
+          </div>
+          <div class="between wrap">
+            <span
+              >{{ l.returned ? '归还' : l.lostAt ? '确认遗失' : '应还' }}时间
+              {{ formatTime(l.returned ?? l.lostAt ?? l.due) }}</span
+            >
+            <div v-if="!l.returned && !l.lostAt" class="actions">
+              <Button
+                v-if="l.lossStatus !== '待核实'"
+                size="small"
+                text
+                severity="danger"
+                :disabled="a.pending"
+                @click="reporting = l"
+                >申报遗失</Button
+              >
+              <Button :disabled="a.pending" @click="returning = l">自助归还</Button>
+            </div>
           </div>
         </div>
       </template>
@@ -183,6 +242,15 @@ const hasItems = computed(
     operation="return"
     @close="returning = undefined"
     @done="load"
+  />
+  <LossAction
+    v-if="reporting"
+    action="申报遗失"
+    :id="reporting.id"
+    :title="reporting.title"
+    :copy-id="reporting.copyId"
+    @close="reporting = undefined"
+    @done="reported"
   />
   <Scanner v-model="scan" />
 </template>

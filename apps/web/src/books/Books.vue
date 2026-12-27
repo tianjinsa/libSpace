@@ -138,7 +138,11 @@ function done() {
           }}
         </p>
       </div>
-      <Button v-if="admin" @click="manage()"><PackagePlus />新书入库</Button>
+      <div v-if="admin" class="actions">
+        <Button outlined size="small" severity="secondary" @click="router.push(a.link('trace'))"
+          >资产追溯</Button
+        ><Button size="small" @click="manage()"><PackagePlus />新书入库</Button>
+      </div>
       <Button
         v-if="a.role === 'student'"
         outlined
@@ -392,7 +396,11 @@ function done() {
           >申请内部取书</Button
         >
       </div>
-      <Button v-if="admin" @click="manage(selected)"><Boxes />分配位置与管理副本</Button>
+      <div v-if="admin" class="actions">
+        <Button @click="manage(selected)"><Boxes />分配位置与管理副本</Button>
+        <RouterLink :to="a.link('trace', { tab: 'receipts', bookId: selected.id })">采购批次</RouterLink>
+        <RouterLink :to="a.link('trace', { tab: 'loans', bookId: selected.id })">借阅履历</RouterLink>
+      </div>
     </div>
   </Dialog>
   <Dialog

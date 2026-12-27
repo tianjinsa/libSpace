@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PurchaseFields from '../trace/PurchaseFields.vue'
+import { newPurchase, validPurchase } from '../trace/ui'
 import { ref, reactive } from 'vue'
 import { useQuery } from '../components/useQuery'
 import RequestState from '../components/RequestState.vue'
@@ -8,6 +10,7 @@ import type { Book } from '../store'
 const props = defineProps<{ book?: Book }>(),
   emit = defineEmits<{ close: [] }>(),
   a = useApp()
+const purchase = ref(newPurchase())
 const categories = [...new Set(publicShelves.map(shelfCategory)), '内部珍藏']
 const form = reactive({
   title: '',
@@ -34,7 +37,14 @@ type Copy = {
   reservedFor: string | null
   shelvingTask: string | null
 }
-const confirm = ref<Copy>()
+const confirm = ref<Copy>(),
+  operation = ref(''),
+  reason = ref('')
+function inspect(copy: Copy, action: string) {
+  confirm.value = copy
+  operation.value = action
+  reason.value = ''
+}
 const {
   data: copies,
   failed,
@@ -52,8 +62,10 @@ async function save() {
       : tab.value === tabs[1]
         ? 'restock'
         : 'copies'
+  if (tab.value === '副本盘点') return
+  if ((path === 'copies' || path === 'intake') && !validPurchase(purchase.value)) return
   const data = !b
-    ? { ...form, publishedYear: form.publishedYear ?? undefined }
+    ? { ...form, purchase: purchase.value, publishedYear: form.publishedYear ?? undefined }
     : path === 'allocate'
       ? {
           id: b.id,
@@ -61,7 +73,7 @@ async function save() {
           shelf: shelf.value || undefined,
           tier: shelf.value ? tier.value || undefined : undefined,
         }
-      : { id: b.id, amount: qty.value }
+      : { id: b.id, amount: qty.value, ...(path === 'copies' ? { purchase: purchase.value } : {}) }
   if (
     await a.act(
       path,
@@ -78,7 +90,13 @@ async function save() {
     emit('close')
 }
 async function manage(copy: Copy, operation: string) {
-  if (await a.act('copy', { id: copy.id, operation }, operation === '维修' ? '已送修' : '已注销副本'))
+  if (
+    await a.act(
+      'copy',
+      { id: copy.id, operation, note: reason.value.trim() },
+      operation === '维修' ? '已送修' : '已注销副本',
+    )
+  )
     emit('close')
 }
 </script>
@@ -170,12 +188,17 @@ async function manage(copy: Copy, operation: string) {
           </div>
         </template>
         <template v-else-if="tab === '副本盘点'">
+          <RouterLink :to="a.link('trace', { tab: 'copies', bookId: book.id })"
+            >完整副本履历 · 按批次和状态查询</RouterLink
+          >
           <RequestState v-if="!copies" label="图书副本" :failed="failed" @retry="load" />
           <p v-else-if="!copies.length" class="muted">暂无副本记录</p>
           <div v-else class="stack gap10" style="max-height: 46dvh; overflow: auto">
             <div v-for="cp in copies" :key="cp.id" class="between list-row">
               <div class="grow">
-                <div class="code">{{ cp.id }}</div>
+                <RouterLink :to="a.link('trace', { tab: 'copies', id: cp.id })" class="code"
+                  >{{ cp.id }} · 追溯</RouterLink
+                >
                 <small
                   >{{ cp.status }} · {{ cp.location || '无馆内位置' }}
                   {{ cp.reservedFor ? '已预留' : cp.shelvingTask ? '已关联上架或补货任务' : '' }}</small
@@ -189,10 +212,15 @@ async function manage(copy: Copy, operation: string) {
                 "
                 class="actions"
               >
-                <Button size="small" type="button" text :disabled="a.pending" @click="manage(cp, '维修')"
+                <Button
+                  size="small"
+                  type="button"
+                  text
+                  :disabled="a.pending"
+                  @click="inspect(cp, '维修')"
                   >送修</Button
                 >
-                <Button size="small" type="button" text severity="danger" @click="confirm = cp"
+                <Button size="small" type="button" text severity="danger" @click="inspect(cp, '注销')"
                   >注销</Button
                 >
               </div>
@@ -217,15 +245,39 @@ async function manage(copy: Copy, operation: string) {
           </p>
         </template>
       </template>
-      <Button v-if="tab !== '副本盘点'" type="submit" :loading="a.pending">{{
-        book ? '提交' + tab : '确认入库'
-      }}</Button>
+      <PurchaseFields
+        v-if="!book || tab === '追加副本'"
+        v-model="purchase"
+        :qty="book ? qty : form.quantity"
+      />
+      <Button
+        v-if="tab !== '副本盘点'"
+        type="submit"
+        :disabled="(!book || tab === '追加副本') && !validPurchase(purchase)"
+        :loading="a.pending"
+        >{{ book ? '提交' + tab : '确认入库' }}</Button
+      >
     </form>
   </Dialog>
-  <Dialog modal :visible="!!confirm" header="注销馆藏副本" @update:visible="confirm = undefined">
+  <Dialog
+    modal
+    :visible="!!confirm"
+    :header="operation + '馆藏副本'"
+    @update:visible="confirm = undefined"
+  >
     <div class="form">
-      <p>注销后该副本将退出有效馆藏。请核对编号 {{ confirm?.id }}。</p>
-      <Button severity="danger" :loading="a.pending" @click="manage(confirm!, '注销')">确认注销</Button>
+      <p>
+        {{ operation === '注销' ? '注销后该副本将退出有效馆藏。' : '将生成图书修复任务。' }}请核对编号
+        {{ confirm?.id }}。
+      </p>
+      <label>处理原因<Textarea v-model="reason" rows="3" maxlength="400" required /></label>
+      <Button
+        :severity="operation === '注销' ? 'danger' : 'primary'"
+        :disabled="!reason.trim()"
+        :loading="a.pending"
+        @click="manage(confirm!, operation)"
+        >确认{{ operation }}</Button
+      >
     </div>
   </Dialog>
 </template>

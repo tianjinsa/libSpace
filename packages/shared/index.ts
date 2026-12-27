@@ -6,8 +6,20 @@ export const roles: Record<Role, string> = {
   kiosk: '公共服务',
 }
 export type User = { id: string; name: string; role: Role; skills: string; duty: string; bot: number }
-export const defaultShiftEnd = 22 * 60
+export type WorkHours = { startMinute: number; endMinute: number }
+export type ScheduleChange = WorkHours & {
+  id: number
+  kind: string
+  userId: string | null
+  actor: string
+  actorName: string
+  created: number
+}
+export type AttendanceHistory = { total: number; shifts: Shift[]; changes: ScheduleChange[] }
+export const attendancePageSize = 15
 export type Shift = {
+  plannedStart: number | null
+  scheduleKind: string | null
   id: string
   userId: string
   started: number
@@ -491,12 +503,21 @@ export type Task = {
   lastAction?: string
   bookTitle?: string
 }
-export type Supply = { id: string; name: string; qty: number; warn: number; location: string }
+export type Supply = {
+  id: string
+  name: string
+  category: string
+  qty: number
+  warn: number
+  location: string
+}
 export type Claim = {
   id: string
   taskId: string
   supplyId: string
   qty: number
+  returnedQty: number
+  purpose: string
   status: string
   userId: string
   created: number
@@ -525,6 +546,12 @@ export type Loan = {
   title: string
   created: number
   returned: number | null
+  lostAt?: number | null
+  lossStatus?: string | null
+  compensation?: number | null
+  fine?: number | null
+  lossNote?: string | null
+  lossChanged?: number | null
   due: number
   bookId: string
 }

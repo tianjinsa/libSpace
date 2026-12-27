@@ -93,8 +93,14 @@ watch(data, (value) => {
           <template v-else-if="metric === 'loans'">
             <span>借出 {{ formatTime(row.at) }}</span>
             <small
-              >{{ row.returned ? '归还 ' + formatTime(row.returned) : '尚未归还' }} ·
-              {{ row.target || '无公开书架' }}</small
+              >{{
+                row.returned
+                  ? '归还 ' + formatTime(row.returned)
+                  : row.status === '已遗失'
+                    ? '遗失结案'
+                    : '尚未归还'
+              }}
+              · {{ row.target || '无公开书架' }}</small
             >
           </template>
           <template v-else>
@@ -109,6 +115,9 @@ watch(data, (value) => {
           <b :class="{ late: row.status === '逾期完成' }">{{ row.status }}</b>
           <small v-if="row.overlap != null">{{ minutes(row.overlap) }} 分钟</small>
           <RouterLink v-if="tasks" :to="openTask(row.id)">任务详情<ArrowUpRight /></RouterLink>
+          <RouterLink v-else-if="metric === 'loans'" :to="a.link('trace', { tab: 'loans', id: row.id })"
+            >借阅详情<ArrowUpRight
+          /></RouterLink>
         </div>
         <button
           v-if="row.target && byId.has(row.target)"

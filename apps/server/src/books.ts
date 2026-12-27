@@ -1,3 +1,6 @@
+import { closeReportOnReturn } from './loss'
+import { receive } from './inventory'
+import type { Purchase } from '../../../packages/shared/trace'
 import type { Book, Loan, Task, ShelfAllocation } from '../../../packages/shared'
 import { day, pickup } from '../../../packages/shared'
 import { byId, internalShelves, tierCapacity } from '../../../packages/spatial'
@@ -49,7 +52,7 @@ async function moving(c: Conn, id: string) {
     id,
   ]))
 }
-async function storageLocation(c: Conn) {
+export async function storageLocation(c: Conn) {
   const counts = await rows<{ location: string; n: number }>(
     c,
     "SELECT location,COUNT(*) n FROM ls_copy WHERE status='内部在库' GROUP BY location",
@@ -134,22 +137,24 @@ export async function intake(
   ctx: Context,
   input: Pick<Book, 'title' | 'author' | 'isbn' | 'category' | 'publisher' | 'summary'> & {
     quantity: number
+    purchase: Purchase
     publishedYear?: number
     allocated: number
   },
 ) {
-  const { quantity, allocated, ...info } = input
+  const { quantity, allocated, purchase, ...info } = input
   const id = uid()
   await insert(ctx.c, 'book', { id, ...info })
   if (allocated) {
     const b = await getBook(ctx.c, id)
     await setPlan(ctx.c, await plan(ctx, b, allocated))
   }
-  await addCopies(ctx, id, quantity)
-  return { id }
+  const receipt = await addCopies(ctx, id, quantity, purchase)
+  return { id, ...receipt }
 }
-export async function addCopies(ctx: Context, id: string, n: number) {
+export async function addCopies(ctx: Context, id: string, n: number, purchase: Purchase) {
   const b = await getBook(ctx.c, id)
+  const { receiptId } = await receive(ctx, { bookId: id }, n, purchase)
   const amount =
     b.shelf && !(await moving(ctx.c, id))
       ? Math.max(0, Math.min(n, b.allocated - b.available - b.pending - b.incoming))
@@ -164,16 +169,18 @@ export async function addCopies(ctx: Context, id: string, n: number) {
       })
     : null
   const storage = n > amount ? await storageLocation(ctx.c) : null
-  await exec(ctx.c, 'INSERT INTO ls_copy (id,bookId,status,location,shelvingTask) VALUES ?', [
+  await exec(ctx.c, 'INSERT INTO ls_copy (id,bookId,status,location,shelvingTask,receiptId) VALUES ?', [
     Array.from({ length: n }, (_, i) => [
       uid(),
       id,
       i < amount ? '待上架' : '内部在库',
       i < amount ? 'B01-SV001' : storage,
       i < amount ? task : null,
+      receiptId,
     ]),
   ])
   change(ctx, 'books')
+  return { receiptId }
 }
 export async function restock(ctx: Context, b: Book, requested?: number) {
   if (requested) ensure(b.shelf, '请先分配公开书架位置')
@@ -216,7 +223,7 @@ export async function borrow(ctx: Context, id: string, hold?: string) {
   await requireOpen(ctx, hold ? pickup : b.shelf!)
   const limit = await one<{ n: number }>(
     c,
-    'SELECT COUNT(*) n FROM ls_loan WHERE userId=? AND returned IS NULL',
+    'SELECT COUNT(*) n FROM ls_loan WHERE userId=? AND activeCopy IS NOT NULL',
     [user.id],
   )
   ensure(limit.n < 10, '最多同时借阅 10 册')
@@ -257,11 +264,12 @@ export async function giveBack(ctx: Context, id: string) {
   const { c, user, now } = ctx
   const loan = await one<Loan>(
     c,
-    'SELECT l.*,c.bookId FROM ls_loan l JOIN ls_copy c ON c.id=l.copyId WHERE l.id=? AND l.userId=? AND l.returned IS NULL',
+    'SELECT l.*,c.bookId FROM ls_loan l JOIN ls_copy c ON c.id=l.copyId WHERE l.id=? AND l.userId=? AND l.activeCopy IS NOT NULL',
     [id, user.id],
   )
   ensure(loan, '没有可归还的借阅记录')
   const b = await getBook(c, loan.bookId)
+  await closeReportOnReturn(ctx, id)
   await exec(c, 'UPDATE ls_loan SET returned=? WHERE id=?', [now, id])
   const pending =
     b.shelf && b.allocated > b.pending + b.available + b.incoming && !(await moving(c, b.id))
@@ -308,7 +316,7 @@ export async function requestBook(ctx: Context, id: string) {
   change(ctx, 'books')
   return { id: task }
 }
-export async function manageCopy(ctx: Context, id: string, operation: string) {
+export async function manageCopy(ctx: Context, id: string, operation: string, note: string) {
   const c = ctx.c,
     copy = await one<Copy>(c, 'SELECT * FROM ls_copy WHERE id=?', [id])
   ensure(
@@ -322,6 +330,13 @@ export async function manageCopy(ctx: Context, id: string, operation: string) {
     !(await one(c, 'SELECT id FROM ls_task WHERE copyId=? AND ' + unfinished, [id])),
     '副本已有未完成任务',
   )
+  await insert(c, 'copy_event', {
+    copyId: id,
+    actor: ctx.user.id,
+    action: operation,
+    created: ctx.now,
+    note: note.trim(),
+  })
   if (operation === '维修') {
     await createTask(ctx, {
       kind: '图书修复',

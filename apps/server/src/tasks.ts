@@ -1,3 +1,4 @@
+import { consumption, processClaim } from './inventory'
 import { ensureOnDuty } from './attendance'
 import { minute, transitions, taskPageSize } from '../../../packages/shared'
 import type { Task, Issue, Claim, Supply, TaskState } from '../../../packages/shared'
@@ -112,12 +113,20 @@ export async function operate(
       id: snapshot.claimId,
       taskId: id,
       supplyId: opt.supplyId,
+      purpose: opt.report?.trim().slice(0, 300) || t.detail.slice(0, 300),
       qty: opt.qty,
       status: '待处理',
       userId: user.id,
       created: now,
     })
-    change(ctx, 'supplies')
+    if (!user.bot)
+      await notice(
+        c,
+        'admin',
+        t.target + ' · ' + user.name + ' 申请备品 ' + opt.supplyId + ' × ' + opt.qty,
+        link,
+      )
+    change(ctx, 'supplies', 'news')
   }
   if (action === '申请协助') {
     ensure(opt.report?.trim(), '请说明所需协助')
@@ -161,9 +170,7 @@ export async function operate(
     if (used.length && patch.status === '已完成') {
       snapshot.consumed = used.map((x) => x.id)
       await exec(c, "UPDATE ls_claim SET status='已消耗' WHERE id IN (?)", [snapshot.consumed])
-      await exec(c, 'INSERT INTO ls_movement (id,supplyId,taskId,actor,kind,qty,created) VALUES ?', [
-        used.map((x) => [uid(), x.supplyId, id, user.id, '消耗', x.qty, now]),
-      ])
+      await consumption(ctx, used)
       change(ctx, 'supplies')
     }
   }
@@ -226,8 +233,13 @@ export async function undo(ctx: Context, id: string, version: number) {
     change(ctx, 'issues', 'map')
   }
   if (s.claimId) {
+    ensure(h.action === '申请备品', '该申请已处理，不能重复撤回')
     ensure(
-      await exec(c, "UPDATE ls_claim SET status='已撤回' WHERE id=? AND status='待处理'", [s.claimId]),
+      await exec(
+        c,
+        "UPDATE ls_claim SET status='已撤回',decidedBy=?,decidedAt=?,decisionNote='撤回任务操作',automatic=0 WHERE id=? AND status='待处理'",
+        [user.id, now, s.claimId],
+      ),
       '申请已处理，无法直接撤回',
     )
     change(ctx, 'supplies')
@@ -239,10 +251,10 @@ export async function undo(ctx: Context, id: string, version: number) {
       ])) === s.consumed.length,
       '备品已发生后续流转',
     )
-    await exec(
-      c,
-      "INSERT INTO ls_movement (id,supplyId,taskId,actor,kind,qty,created) SELECT UUID(),supplyId,taskId,?,'撤销消耗',qty,? FROM ls_claim WHERE id IN (?)",
-      [user.id, now, s.consumed],
+    await consumption(
+      ctx,
+      await rows<Claim>(c, 'SELECT * FROM ls_claim WHERE id IN (?)', [s.consumed]),
+      true,
     )
     change(ctx, 'supplies')
   }
@@ -257,65 +269,6 @@ export async function undo(ctx: Context, id: string, version: number) {
   ])
   change(ctx, 'staff', 'news')
 }
-export async function adjustSupply(
-  ctx: Context,
-  supplyId: string,
-  delta: number,
-  kind: string,
-  taskId: string | null = null,
-) {
-  const { c, now, user } = ctx
-  ensure(
-    await exec(c, 'UPDATE ls_supply SET qty=qty+? WHERE id=? AND qty+?>=0', [delta, supplyId, delta]),
-    '备品不存在或库存不足，请先补充',
-  )
-  await insert(c, 'movement', {
-    id: uid(),
-    supplyId,
-    kind,
-    qty: Math.abs(delta),
-    taskId,
-    actor: user.id,
-    created: now,
-  })
-  change(ctx, 'supplies')
-}
-export async function processClaim(ctx: Context, id: string, action: string) {
-  const { c, user, now } = ctx
-  const r = await one<Claim>(c, 'SELECT * FROM ls_claim WHERE id=?', [id])
-  ensure(r, '申请不存在')
-  const t = await one<Task>(c, 'SELECT * FROM ls_task WHERE id=?', [r.taskId])
-  ensure(t && t.status !== '已完成' && t.status !== '已取消', '任务已经结束')
-  if (action === '归还') {
-    ensure(
-      r.status === '已领用' && (user.role === 'admin' || r.userId === user.id),
-      '仅可归还已领用的备品',
-    )
-    await adjustSupply(ctx, r.supplyId, r.qty, '归还', t.id)
-  } else {
-    ensure(
-      user.role === 'admin' && r.status === '待处理' && t.status === '等待备品',
-      '申请已处理或无权限',
-      403,
-    )
-    if (action === '发放') await adjustSupply(ctx, r.supplyId, -r.qty, '领用', t.id)
-    await exec(c, "UPDATE ls_task SET status='已暂停',changed=?,version=version+1 WHERE id=?", [
-      now,
-      t.id,
-    ])
-    await notice(
-      c,
-      r.userId,
-      '备品申请' + (action === '发放' ? '已发放，可以继续任务' : '被退回，可联系主管处理'),
-      t.id,
-    )
-  }
-  await exec(c, 'UPDATE ls_claim SET status=? WHERE id=?', [
-    action === '发放' ? '已领用' : action === '归还' ? '已归还' : '已拒绝',
-    id,
-  ])
-  change(ctx, 'supplies', 'staff', 'news')
-}
 export async function reassign(ctx: Context, id: string, version: number, to?: string) {
   const { c, now } = ctx,
     t = await getTask(ctx, id, version)
@@ -329,8 +282,14 @@ export async function reassign(ctx: Context, id: string, version: number, to?: s
   if (!to) {
     ensure(!t.issueId, '未解决的问题请转派，不能直接取消')
     for (const claim of pending) {
-      if (claim.status === '已领用') await processClaim(ctx, claim.id, '归还')
-      else await exec(c, "UPDATE ls_claim SET status='已撤回' WHERE id=?", [claim.id])
+      if (claim.status === '已领用')
+        await processClaim(ctx, claim.id, '归还', { note: '取消任务，退回未消耗备品' })
+      else
+        await exec(
+          c,
+          "UPDATE ls_claim SET status='已撤回',decidedBy=?,decidedAt=?,decisionNote='主管取消任务',automatic=0 WHERE id=?",
+          [ctx.user.id, now, claim.id],
+        )
     }
     if (t.kind === '上架' || t.kind === '补货') await releaseShipment(c, t.id)
     if (t.kind === '取书')
@@ -503,17 +462,37 @@ export async function taskList(c: import('./db').Conn, assignee?: string, filter
     waiting: counts.find((t) => t.status === '待接收')?.n ?? 0,
   }
 }
-export async function supplyData(c: import('./db').Conn, assignee?: string) {
+export async function supplyData(c: import('./db').Conn, assignee?: string, taskIds?: string[]) {
   const stocks = await rows<Supply>(c, 'SELECT * FROM ls_supply ORDER BY id')
-  const claims = await rows<Claim>(
-    c,
-    'SELECT * FROM ls_claim' +
-      (assignee ? ' WHERE userId=?' : '') +
-      " ORDER BY (status='待处理') DESC,(status='已领用') DESC,created DESC LIMIT 200",
-    assignee ? [assignee] : [],
-  )
-  const movements = assignee
-    ? []
-    : await rows(c, 'SELECT * FROM ls_movement ORDER BY created DESC LIMIT 120')
-  return { stocks, claims, movements }
+  const scope = assignee ? ' WHERE userId=?' : ''
+  const params = assignee ? [assignee] : []
+  if (!taskIds) {
+    const { pending } = await one<{ pending: number }>(
+      c,
+      'SELECT COUNT(*) pending FROM ls_claim' +
+        scope +
+        (assignee ? ' AND ' : ' WHERE ') +
+        "status='待处理'",
+      params,
+    )
+    const { orders } = await one<{ orders: number }>(
+      c,
+      'SELECT COUNT(*) orders FROM ls_replenishment' +
+        scope +
+        (assignee ? ' AND ' : ' WHERE ') +
+        "status IN ('待审批','待到货','部分到货')",
+      params,
+    )
+    return { stocks, pending, orders }
+  }
+  const claims = taskIds.length
+    ? await rows<Claim>(
+        c,
+        'SELECT * FROM ls_claim WHERE taskId IN (?)' +
+          (assignee ? ' AND userId=?' : '') +
+          ' ORDER BY created DESC,id',
+        [taskIds, ...params],
+      )
+    : []
+  return { stocks, claims }
 }

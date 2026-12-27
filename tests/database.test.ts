@@ -1,3 +1,4 @@
+import { processClaim, receive } from '../apps/server/src/inventory'
 import { test, expect, afterAll } from 'vitest'
 import { db, world, rows, one, exec, uid } from '../apps/server/src/db'
 import { type Context, availability } from '../apps/server/src/context'
@@ -10,16 +11,7 @@ import {
   movePlan,
   intake,
 } from '../apps/server/src/books'
-import {
-  operate,
-  undo,
-  reassign,
-  reportIssue,
-  processClaim,
-  adjustSupply,
-  relevant,
-  taskList,
-} from '../apps/server/src/tasks'
+import { operate, undo, reassign, reportIssue, relevant, taskList } from '../apps/server/src/tasks'
 import {
   reserve,
   release,
@@ -218,7 +210,11 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     await step(t, '申请备品', { supplyId: 'S05', qty: 3 })
     const r = await claim()
     await expect(processClaim(admin, r.id, '发放')).rejects.toThrow(/不足/)
-    await adjustSupply(admin, 'S05', 5, '入库')
+    await receive(admin, { supplyId: 'S05' }, 5, {
+      supplier: '事务供货商',
+      batchNo: uid(),
+      unitCents: 2500,
+    })
     await processClaim(admin, r.id, '发放')
     await expect(processClaim(admin, r.id, '发放')).rejects.toThrow()
     await step(t, '继续')
@@ -256,6 +252,7 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
     const newTitle = (quantity: number, allocated: number) =>
       intake(admin, {
         title: '测试馆藏',
+        purchase: { supplier: '事务供货商', batchNo: uid(), unitCents: 4350 },
         isbn: 'LS-' + uid(),
         category: '历史',
         publisher: '模拟',

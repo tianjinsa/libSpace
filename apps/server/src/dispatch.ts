@@ -1,4 +1,4 @@
-import { defaultShiftEnd, hour, taskKinds } from '../../../packages/shared'
+import { hour, taskKinds } from '../../../packages/shared'
 import type { Task, User } from '../../../packages/shared'
 import { dispatch, skillFor } from '../../../packages/algorithms'
 import { change, validTarget } from './context'
@@ -15,18 +15,23 @@ export async function workers(c: Conn, now = Date.now()) {
       started: number | null
       planned: number | null
       untilAt: number | null
+      startMinute: number
       endMinute: number
+      defaultStart: number
+      defaultEnd: number
+      independent: number
     }
   >(
     c,
     `SELECT u.id,u.name,u.skills,u.role,u.bot,
     CASE WHEN u.bot=0 AND (s.id IS NULL OR s.untilAt<=?) THEN '下班' ELSE u.duty END duty,
-    s.started,s.planned,s.untilAt,COALESCE(sc.endMinute,?) endMinute,
+    s.started,s.planned,s.untilAt,COALESCE(sc.endMinute,d.endMinute) endMinute,COALESCE(sc.startMinute,d.startMinute) startMinute,
+    d.startMinute defaultStart,d.endMinute defaultEnd,sc.userId IS NOT NULL independent,
     COUNT(t.id) AS pending, COALESCE(SUM(t.weight),0) AS \`load\`,COALESCE(SUM(t.status='执行中'),0) AS active
-    FROM ls_user u LEFT JOIN ls_shift s ON s.activeUser=u.id LEFT JOIN ls_schedule sc ON sc.userId=u.id
+    FROM ls_user u JOIN ls_shift_default d ON d.id=1 LEFT JOIN ls_shift s ON s.activeUser=u.id LEFT JOIN ls_schedule sc ON sc.userId=u.id
     LEFT JOIN ls_task t ON t.assignee=u.id AND t.status NOT IN ('已完成','已取消')
-    WHERE u.role='staff' GROUP BY u.id,s.id,sc.userId ORDER BY u.bot,u.id`,
-    [now, defaultShiftEnd],
+    WHERE u.role='staff' GROUP BY u.id,s.id,sc.userId,d.id ORDER BY u.bot,u.id`,
+    [now],
   )
 }
 export async function choose(ctx: Context, kind: string, requested?: string) {

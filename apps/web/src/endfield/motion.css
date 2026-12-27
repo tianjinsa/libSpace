@@ -9,6 +9,7 @@
         .seat-grid > .resource,
         .task-grid > .task-card,
         .history-list tbody > tr,
+        .ledger-entry,
         .students .p-datatable-tbody > tr,
         .attendance tbody > tr,
         .supplies > .grid > .panel,

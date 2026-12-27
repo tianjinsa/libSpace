@@ -176,7 +176,11 @@ export async function personal(c: Conn, w: World, id: string): Promise<Personal>
   )
   const loans = await rows<Loan>(
     c,
-    'SELECT l.*,b.title,b.id bookId FROM ls_loan l JOIN ls_copy cp ON l.copyId=cp.id JOIN ls_book b ON b.id=cp.bookId WHERE l.userId=? ORDER BY returned IS NULL DESC,l.created DESC LIMIT 100',
+    `SELECT l.*,b.title,b.id bookId,x.status lossStatus,x.compensation,x.fine,x.changed lossChanged,
+    (SELECT e.note FROM ls_loss_event e WHERE e.loanId=x.loanId AND e.action='驳回' ORDER BY e.id DESC LIMIT 1) lossNote
+    FROM ls_loan l JOIN ls_copy cp ON l.copyId=cp.id JOIN ls_book b ON b.id=cp.bookId
+    LEFT JOIN ls_loss x ON x.loanId=l.id WHERE l.userId=?
+    ORDER BY (l.activeCopy IS NOT NULL OR x.status='待赔付') DESC,l.created DESC LIMIT 100`,
     [id],
   )
   const issues = await rows<Issue>(

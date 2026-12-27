@@ -21,7 +21,8 @@ import { availability, change } from './context'
 import type { Context, Topic } from './context'
 import { expire, reserve } from './study'
 import { borrow, giveBack } from './books'
-import { reportIssue, operate, processClaim } from './tasks'
+import { reportIssue, operate } from './tasks'
+import { processClaim } from './inventory'
 import { assignPending } from './dispatch'
 
 export const modes = ['普通工作日', '考试周', '高借阅需求', '集中维修']
@@ -54,7 +55,11 @@ async function work(ctx: Context, task: Task, random: () => number) {
     WHERE a.taskId=? AND a.status='待处理'`,
       [task.id],
     )
-    if (r) await processClaim(ctx, r.id, r.enough ? '发放' : '拒绝')
+    if (r)
+      await processClaim(ctx, r.id, r.enough ? '发放' : '拒绝', {
+        automatic: true,
+        note: r.enough ? '仿真自动发放' : '仿真库存不足',
+      })
     return
   }
   const part = supplyParts[task.detail.split(' · ')[0]]
@@ -187,7 +192,7 @@ async function event(ctx: Context) {
     if (random() < 0.49) {
       const loan = await one<Loan & { userId: string }>(
         c,
-        'SELECT l.* FROM ls_loan l JOIN ls_user u ON u.id=l.userId WHERE u.bot=1 AND returned IS NULL ORDER BY l.created LIMIT 1',
+        "SELECT l.* FROM ls_loan l JOIN ls_user u ON u.id=l.userId WHERE u.bot=1 AND l.activeCopy IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ls_loss x WHERE x.loanId=l.id AND x.status='待核实') ORDER BY l.created LIMIT 1",
       )
       if (loan) {
         await giveBack({ ...ctx, user: bot(loan.userId) }, loan.id)

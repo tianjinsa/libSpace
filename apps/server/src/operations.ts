@@ -205,7 +205,7 @@ export async function operationRecords(
       if (p.book) add(loans, 'k.id=?', p.book)
       if (p.category) add(loans, 'k.category=?', p.category)
       sql = `SELECT l.id,l.created atTime,l.copyId,k.title,k.shelf target,l.returned,u.name actor,u.bot simulated,
-     IF(l.returned IS NULL,'借阅中','已归还') status FROM ${loanTable}${catalogue} WHERE ${loans.where}`
+     CASE WHEN l.returned IS NOT NULL THEN '已归还' WHEN l.lostAt IS NOT NULL THEN '已遗失' WHEN x.status='待核实' THEN '遗失待核实' ELSE '借阅中' END status FROM ${loanTable}${catalogue} LEFT JOIN ls_loss x ON x.loanId=l.id WHERE ${loans.where}`
       args = loans.args
       break
     default:

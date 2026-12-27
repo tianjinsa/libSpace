@@ -19,6 +19,24 @@ try {
     上架或补货副本关联错误:
       "SELECT COUNT(*) n FROM ls_copy c LEFT JOIN ls_task t ON t.id=c.shelvingTask WHERE (c.status='待上架' AND t.id IS NULL) OR (t.id IS NOT NULL AND (t.status IN ('已取消','已完成') OR t.bookId<>c.bookId OR c.reservedFor IS NOT NULL OR (t.kind='补货' AND c.status<>'内部在库') OR (t.kind='上架' AND c.status<>'待上架')))",
     备品库存负数: 'SELECT COUNT(*) n FROM ls_supply WHERE qty<0',
+    补库审批与到货不符: `SELECT COUNT(*) n FROM ls_replenishment a LEFT JOIN
+     (SELECT requisitionId, SUM(qty) received FROM ls_receipt WHERE requisitionId IS NOT NULL GROUP BY requisitionId) p ON p.requisitionId=a.id
+     WHERE COALESCE(p.received,0)>COALESCE(a.approvedQty,0)
+       OR (a.status='待到货' AND p.received IS NOT NULL) OR (a.status='已入库' AND COALESCE(p.received,0)<>a.approvedQty)
+       OR (a.status='部分到货' AND (p.received IS NULL OR p.received>=a.approvedQty))
+       OR EXISTS(SELECT id FROM ls_receipt r WHERE r.requisitionId=a.id AND r.supplyId<>a.supplyId)`,
+    备品批次结余异常: `SELECT COUNT(*) n FROM ls_receipt p WHERE p.supplyId IS NOT NULL AND
+      (p.remaining<>(SELECT COALESCE(SUM(delta),0) FROM ls_movement WHERE receiptId=p.id)
+       OR EXISTS(SELECT 1 FROM ls_movement m WHERE m.receiptId=p.id AND m.supplyId<>p.supplyId))`,
+    备品批次超过可用库存: `SELECT COUNT(*) n FROM ls_supply s WHERE s.qty<(SELECT COALESCE(SUM(remaining),0) FROM ls_receipt p WHERE p.supplyId=s.id)`,
+    备品申请出退库异常: `SELECT COUNT(*) n FROM ls_claim a WHERE a.automatic IS NOT NULL AND
+     (SELECT COALESCE(SUM(delta),0) FROM ls_movement m WHERE m.claimId=a.id)<>IF(a.status IN ('已领用','已消耗'),a.returnedQty-a.qty,0)`,
+    图书入库批次数量异常: `SELECT COUNT(*) n FROM ls_receipt p WHERE p.bookId IS NOT NULL AND
+      p.qty<>(SELECT COUNT(*) FROM ls_copy c WHERE c.receiptId=p.id AND c.bookId=p.bookId)`,
+    遗失借阅状态异常: `SELECT COUNT(*) n FROM ls_loan l JOIN ls_copy cp ON cp.id=l.copyId LEFT JOIN ls_loss x ON x.loanId=l.id
+      WHERE (l.lostAt IS NOT NULL AND l.returned IS NULL AND (cp.status<>'已注销' OR x.loanId IS NULL OR x.status NOT IN ('待赔付','已免赔','已结清')))
+      OR (x.status='待核实' AND l.activeCopy IS NULL) OR (x.status='已找回' AND l.returned IS NULL)
+      OR (x.status IN ('待赔付','已结清','已免赔') AND (l.lostAt IS NULL OR l.returned IS NOT NULL))`,
     人工任务误派虚拟人员:
       "SELECT COUNT(*) n FROM ls_task t JOIN ls_user u ON u.id=t.assignee WHERE t.simulated=0 AND u.bot=1 AND t.status NOT IN ('已取消','已完成')",
     在架位置异常:

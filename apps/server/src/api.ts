@@ -1,5 +1,14 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { attendance, punch, schedule, endDueShifts } from './attendance'
+import {
+  ledgerViews,
+  type LedgerQuery,
+  type LedgerView,
+  lossActions,
+} from '../../../packages/shared/trace'
+import { ledger, traceDetail } from './ledger'
+import { receive, processClaim, requestReplenishment, decideReplenishment } from './inventory'
+import { reportLoss, resolveLoss } from './loss'
+import { attendance, punch, schedule, endDueShifts, globalSchedule, shiftRecords } from './attendance'
 import { resetVisits } from './traffic'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Type as T } from '@sinclair/typebox'
@@ -42,13 +51,12 @@ import {
   requestBook,
   restock,
   storageContents,
+  storageLocation,
 } from './books'
 import { searchBooks } from './catalogue'
 import { createTask, workers } from './dispatch'
 import {
-  adjustSupply,
   operate,
-  processClaim,
   reassign,
   reclaim,
   reclaimable,
@@ -270,14 +278,21 @@ export function register(app: FastifyInstance, publish: Publish) {
         q = query(req)
       const assignee = u.role === 'staff' ? u.id : undefined
       return transaction(async (c) => {
+        if (q.view === 'supplies') return supplyData(c, assignee)
         const people = (await workers(c)).map((w) =>
           !assignee || w.id === assignee
             ? w
-            : { ...w, started: null, planned: null, untilAt: null, endMinute: undefined },
+            : {
+                ...w,
+                started: null,
+                planned: null,
+                untilAt: null,
+                startMinute: undefined,
+                independent: undefined,
+                endMinute: undefined,
+              },
         )
         if (q.view === 'team') return { workers: people }
-        const stock = await supplyData(c, assignee)
-        if (q.view === 'supplies') return { workers: people, ...stock }
         const from = q.from == null ? undefined : Number(q.from)
         const until = q.until == null ? undefined : Number(q.until)
         ensure(from == null || until == null || from < until, '完成日期范围无效', 400)
@@ -287,10 +302,60 @@ export function register(app: FastifyInstance, publish: Publish) {
           until,
           page: q.page ? Number(q.page) : undefined,
         })
+        const stock = await supplyData(c, assignee, [
+          ...list.tasks.map((t) => t.id),
+          ...(list.focused ? [list.focused.id] : []),
+        ])
         return { workers: people, ...stock, ...list }
       })
     },
   )
+  app.get('/api/ledger/vendors', async (req) => {
+    await current(req, admin)
+    return (
+      await rows<{ supplier: string }>(
+        db,
+        'SELECT name AS supplier FROM ls_supplier ORDER BY lastReceived DESC,id DESC LIMIT 80',
+      )
+    ).map((r) => r.supplier)
+  })
+  const view = choice([...ledgerViews])
+  app.get(
+    '/api/ledger',
+    {
+      schema: {
+        querystring: obj({
+          view,
+          q: opt(str(120)),
+          category: opt(str(60)),
+          state: opt(str(24)),
+          source: opt(choice(['sim', 'human'])),
+          from: opt(num(0, 9e12)),
+          until: opt(num(1, 9e12)),
+          clock: opt(choice(['processed', 'returned', 'purchased'])),
+          order: opt(choice(['early', 'late'])),
+          page: opt(num(1, 1000000)),
+          supplierId: opt(num(1, 4294967295)),
+          supplyId: opt(id),
+          bookId: opt(id),
+          copyId: opt(id),
+          receiptId: opt(id),
+          claimId: opt(id),
+          id: opt(id),
+          type: opt(choice(['supply', 'book'])),
+        }),
+      },
+    },
+    async (req) => {
+      const u = (await current(req, back))!
+      return transaction((c) => ledger(c, u, req.query as LedgerQuery))
+    },
+  )
+  app.get('/api/ledger/detail', { schema: { querystring: obj({ view, id }) } }, async (req) => {
+    const u = (await current(req, back))!,
+      q = query(req)
+    return transaction((c) => traceDetail(c, u, q.view as LedgerView, q.id))
+  })
   app.get('/api/details', { schema: { querystring: bodyId } }, async (req) => {
     const u = (await current(req, back))!,
       { id } = query(req)
@@ -482,6 +547,34 @@ export function register(app: FastifyInstance, publish: Publish) {
   )
   mutation('release', student, bodyId, (c, b) => release(c, b.id))
   mutation('check-in', student, obj({ id, code: str(8) }), (c, b) => checkIn(c, b.id, b.code))
+  const cents = num(0, 100000000)
+  const optionalText = (length: number) => opt(T.String({ maxLength: length }))
+  const purchase = obj({
+    buyer: optionalText(60),
+    purchasedOn: opt(num(0, 9e12)),
+    supplier: str(100),
+    batchNo: str(64),
+    unitCents: cents,
+    referenceNo: optionalText(80),
+    note: optionalText(400),
+  })
+  mutation('report-loss', ['admin', 'student'], obj({ id, note: str(400) }), (ctx, b) =>
+    reportLoss(ctx, b.id, b.note),
+  )
+  mutation(
+    'resolve-loss',
+    admin,
+    obj({
+      id,
+      version,
+      action: choice(lossActions),
+      note: str(400),
+      referenceNo: optionalText(80),
+      compensation: opt(cents),
+      fine: opt(cents),
+    }),
+    (ctx, b) => resolveLoss(ctx, b, () => storageLocation(ctx.c)),
+  )
   mutation('borrow', student, obj({ id, copyId: opt(id) }), (c, b) => borrow(c, b.id, b.copyId))
   // A short-lived opaque code is scoped to a single reader, action and book/loan.
   // No account or session credential is encoded into the picture.
@@ -493,7 +586,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       await requireOpen(ctx, 'F01-K02')
       if (b.operation === 'return')
         ensure(
-          await one(ctx.c, 'SELECT id FROM ls_loan WHERE id=? AND userId=? AND returned IS NULL', [
+          await one(ctx.c, 'SELECT id FROM ls_loan WHERE id=? AND userId=? AND activeCopy IS NOT NULL', [
             b.id,
             ctx.user.id,
           ]),
@@ -545,14 +638,17 @@ export function register(app: FastifyInstance, publish: Publish) {
       summary: str(500),
       category: str(60),
       isbn: str(60),
+      purchase,
       quantity: num(1, 200),
       allocated: num(0, 72),
     }),
     (c, b) => intake(c, b),
   )
-  mutation('copies', admin, obj({ id, amount: num(1, 200) }), (c, b) => addCopies(c, b.id, b.amount))
-  mutation('copy', admin, obj({ id, operation: choice(['维修', '注销']) }), (c, b) =>
-    manageCopy(c, b.id, b.operation),
+  mutation('copies', admin, obj({ id, amount: num(1, 200), purchase }), (c, b) =>
+    addCopies(c, b.id, b.amount, b.purchase),
+  )
+  mutation('copy', admin, obj({ id, operation: choice(['维修', '注销']), note: str(400) }), (c, b) =>
+    manageCopy(c, b.id, b.operation, b.note),
   )
   mutation(
     'issue',
@@ -595,11 +691,43 @@ export function register(app: FastifyInstance, publish: Publish) {
   mutation('assign', admin, obj({ id, version, to: opt(id) }), (c, b) =>
     reassign(c, b.id, b.version, b.to),
   )
-  mutation('claim', back, obj({ id, action: choice(['发放', '归还', '拒绝']) }), (c, b) =>
-    processClaim(c, b.id, b.action),
+  mutation(
+    'claim',
+    back,
+    obj({
+      id,
+      action: choice(['发放', '归还', '拒绝', '撤回']),
+      note: optionalText(400),
+      qty: opt(num(1, 200)),
+      receiptId: opt(id),
+      expectedReturned: opt(num(0, 200)),
+      expectedStock: opt(num(0, 2147483647)),
+    }),
+    (ctx, b) =>
+      processClaim(ctx, b.id, b.action, {
+        qty: b.qty,
+        receiptId: b.receiptId,
+        note: b.note,
+        expectedReturned: b.expectedReturned,
+        expectedStock: b.expectedStock,
+      }),
   )
-  mutation('supply', admin, obj({ id, qty: num(1, 5000) }), (c, b) =>
-    adjustSupply(c, b.id, b.qty, '入库'),
+  mutation('supply', admin, obj({ id, qty: num(1, 5000), purchase, requisitionId: opt(id) }), (ctx, b) =>
+    receive(ctx, { supplyId: b.id }, b.qty, b.purchase, b.requisitionId),
+  )
+  mutation('replenish', back, obj({ supplyId: id, qty: num(1, 5000), purpose: str(300) }), (ctx, b) =>
+    requestReplenishment(ctx, b.supplyId, b.qty, b.purpose),
+  )
+  mutation(
+    'replenish-decision',
+    back,
+    obj({
+      id,
+      action: choice(['批准', '退回', '撤回', '终止']),
+      note: optionalText(400),
+      qty: opt(num(1, 5000)),
+    }),
+    (ctx, b) => decideReplenishment(ctx, b),
   )
   app.get(
     '/api/attendance',
@@ -617,19 +745,55 @@ export function register(app: FastifyInstance, publish: Publish) {
     obj({ action: choice(['上班', '下班', '加班', '休息', '返岗']), minutes: opt(num(15, 240)) }),
     (ctx, b) => punch(ctx, b.action, b.minutes),
   )
+  app.get(
+    '/api/attendance/history',
+    {
+      schema: {
+        querystring: obj({
+          staff: opt(id),
+          from: opt(num(0, 8640000000000000)),
+          until: opt(num(1, 8640000000000000)),
+          page: opt(num(1, 1000000)),
+          view: opt(choice(['shifts', 'changes'])),
+        }),
+      },
+    },
+    async (req) => {
+      const q = query(req),
+        changes = q.view === 'changes'
+      const u = (await current(req, changes ? admin : back))!
+      return transaction((c) =>
+        shiftRecords(c, {
+          changes,
+          page: Number(q.page || 1),
+          staff: u.role === 'staff' ? u.id : q.staff,
+          from: q.from != null ? Number(q.from) : undefined,
+          until: q.until != null ? Number(q.until) : undefined,
+        }),
+      )
+    },
+  )
+  mutation(
+    'shift-default',
+    admin,
+    obj({ startMinute: num(0, 1438), endMinute: num(1, 1439) }),
+    globalSchedule,
+  )
   mutation(
     'duty',
     admin,
     obj({
       id,
+      startMinute: opt(num(0, 1438)),
       endMinute: num(0, 1439),
+      inherit: opt(T.Boolean()),
       skills: T.Array(choice(['图书', '维修', '巡检', '保洁']), {
         minItems: 1,
         maxItems: 4,
         uniqueItems: true,
       }),
     }),
-    (ctx, b) => schedule(ctx, b.id, b.endMinute, b.skills),
+    (ctx, b) => schedule(ctx, b),
   )
   mutation(
     'policy',

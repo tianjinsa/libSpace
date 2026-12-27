@@ -8,24 +8,46 @@ import { initialLifts, readerLimit, readerPresets } from '../../../packages/shar
 import { pad } from '../../../packages/spatial'
 
 const base = fileURLToPath(new URL('../../../database/migrations/', import.meta.url))
-async function migrate() {
-  await exec(
-    db,
-    'CREATE TABLE IF NOT EXISTS ls_migration (id VARCHAR(120) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied BIGINT NOT NULL) ENGINE=InnoDB',
+async function migrate(c: import('./db').Conn) {
+  const files = (await readdir(base)).filter((f) => f.endsWith('.sql')).sort()
+  ensure(files.length, '部署包缺少迁移脚本')
+  const scripts = await Promise.all(
+    files.map(async (file) => {
+      const sql = (await readFile(resolve(base, file), 'utf8')).replaceAll('\r\n', '\n')
+      return { file, sql, checksum: digest(sql) }
+    }),
   )
-  for (const file of (await readdir(base)).filter((f) => f.endsWith('.sql')).sort()) {
-    const sql = (await readFile(resolve(base, file), 'utf8')).replaceAll('\r\n', '\n')
-    const found = await one<{ checksum: string }>(db, 'SELECT checksum FROM ls_migration WHERE id=?', [
-      file,
-    ])
-    if (found) {
-      ensure(found.checksum === digest(sql), '已应用迁移被修改 ' + file)
-      continue
-    }
-    for (const stmt of sql.split(/;\s*(?:\n|$)/)) if (stmt.trim()) await exec(db, stmt)
-    await insert(db, 'migration', { id: file, checksum: digest(sql), applied: Date.now() })
-    console.log('迁移成功', file)
+  const tables = await rows<{ name: string }>(
+    c,
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema=DATABASE() AND LEFT(table_name,3)='ls_'",
+  )
+  const existing = tables.some((t) => t.name !== 'ls_migration')
+  const applied = tables.some((t) => t.name === 'ls_migration')
+    ? await rows<{ id: string; checksum: string }>(c, 'SELECT id,checksum FROM ls_migration ORDER BY id')
+    : []
+  ensure(!existing || applied.length, '发现已有业务表但缺少迁移记录，请核对备份，自动升级已停止')
+  // Preflight the entire applied prefix before the first MySQL DDL (implicit commit).
+  for (const [i, r] of applied.entries()) {
+    ensure(scripts[i]?.file === r.id, '数据库版本高于部署包或迁移顺序不一致，请核对 ' + r.id)
+    ensure(scripts[i].checksum === r.checksum, '已应用迁移被修改 ' + r.id)
   }
+  if (!applied.length)
+    await exec(
+      c,
+      'CREATE TABLE IF NOT EXISTS ls_migration (id VARCHAR(120) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied BIGINT NOT NULL) ENGINE=InnoDB',
+    )
+  for (const { file, sql, checksum } of scripts.slice(applied.length)) {
+    try {
+      for (const stmt of sql.split(/;\s*(?:\n|$)/)) if (stmt.trim()) await exec(c, stmt)
+      await insert(c, 'migration', { id: file, checksum, applied: Date.now() })
+      console.log('迁移成功', file)
+    } catch (error) {
+      throw new Error('迁移失败 ' + file + '，部分 DDL 可能已经生效，请核对实际表结构或恢复备份', {
+        cause: error,
+      })
+    }
+  }
+  console.log('数据库版本', files.at(-1), '本次应用', files.length - applied.length, '项')
 }
 async function seed(reset: boolean) {
   const secret = process.env.DEMO_PASSWORD
@@ -40,18 +62,25 @@ async function seed(reset: boolean) {
   await transaction(async (c) => {
     if (reset)
       for (const name of [
+        'schedule_change',
         'schedule',
         'shift',
         'machine_pass',
+        'loss_event',
+        'loss',
+        'copy_event',
         'movement',
         'claim',
-        'supply',
         'photo',
         'history',
         'task',
         'issue',
         'loan',
         'copy',
+        'receipt',
+        'supplier',
+        'replenishment',
+        'supply',
         'book',
         'penalty',
         'booking',
@@ -63,6 +92,7 @@ async function seed(reset: boolean) {
         'world',
       ])
         await exec(c, 'DELETE FROM ??', ['ls_' + name])
+    if (reset) await exec(c, 'UPDATE ls_shift_default SET startMinute=480,endMinute=1320 WHERE id=1')
     async function addReaders() {
       const ids = new Set(
         (await rows<{ id: string }>(c, "SELECT id FROM ls_user WHERE id LIKE 'sim%'")).map((u) => u.id),
@@ -164,10 +194,20 @@ async function seed(reset: boolean) {
       '修补胶带',
       '工具套件',
     ]
-    await exec(c, 'INSERT INTO ls_supply (id,name,qty,warn,location) VALUES ?', [
+    await exec(c, 'INSERT INTO ls_supply (id,name,category,qty,warn,location) VALUES ?', [
       supplies.map((name, i) => [
         'S' + pad(i + 1),
         name,
+        [
+          '家具备件',
+          '电气备件',
+          '照明配件',
+          '网络配件',
+          '多媒体配件',
+          '保洁耗材',
+          '图书整理耗材',
+          '维修工具',
+        ][i],
         i === 4 ? 2 : 24,
         5,
         'B01-WH' + pad((i % 5) + 1, 3),
@@ -179,9 +219,35 @@ async function seed(reset: boolean) {
 }
 try {
   const command = process.argv[2]
-  ensure(['migrate', 'seed', 'reset'].includes(command), '请指定 migrate、seed 或 reset')
-  await migrate()
-  if (command !== 'migrate') await seed(command === 'reset')
+  ensure(
+    ['migrate', 'seed', 'reset', 'bootstrap'].includes(command),
+    '请指定 migrate、seed、reset 或 bootstrap',
+  )
+  const c = await db.getConnection()
+  const key = 'libspace:' + digest(process.env.DB_NAME!).slice(0, 48)
+  try {
+    const lock = await one<{ ok: number }>(c, 'SELECT GET_LOCK(?,60) ok', [key])
+    ensure(lock?.ok === 1, '无法取得数据库迁移锁，请核对是否有其他实例正在升级')
+    try {
+      await migrate(c)
+      if (command === 'bootstrap') {
+        if (!(await one(c, 'SELECT id FROM ls_world WHERE id=1'))) {
+          for (const table of ['user', 'book', 'supply', 'task', 'loan', 'booking']) {
+            ensure(
+              !(await one(c, 'SELECT 1 FROM ?? LIMIT 1', ['ls_' + table])),
+              '数据库已有业务数据但缺失全局配置，已停止自动初始化',
+            )
+          }
+          console.log('空库首次初始化')
+          await seed(false)
+        } else console.log('已有业务数据，跳过演示初始化')
+      } else if (command !== 'migrate') await seed(command === 'reset')
+    } finally {
+      await exec(c, 'SELECT RELEASE_LOCK(?)', [key])
+    }
+  } finally {
+    c.release()
+  }
   const [r] = await rows(db, 'SELECT DATABASE() AS db, VERSION() AS version')
   console.log(r)
 } finally {

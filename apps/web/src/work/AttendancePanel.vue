@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import ShiftRecords from './ShiftRecords.vue'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
 import { CalendarCheck, Clock3, ChevronRight } from 'lucide-vue-next'
@@ -19,6 +20,7 @@ const range = [
   { name: '近 30 天', id: 30 },
 ]
 const durations = [30, 60, 90, 120, 180, 240].map((n) => ({ label: n + ' 分钟', value: n }))
+const beforeStart = computed(() => a.now < libraryDay(a.now) + (props.me?.startMinute ?? 0) * minute)
 const afterClose = computed(() => a.now >= libraryDay(a.now) + (props.me?.endMinute ?? 0) * minute)
 const extraSelected = computed(() => props.me?.started && props.me.untilAt !== props.me.planned)
 const isOff = computed(() => !props.me?.started || props.me.duty === '下班')
@@ -78,13 +80,18 @@ async function punch(action: string) {
             {{ extraSelected ? '加班结束' : '自动下班' }}</small
           >
           <small v-else
-            >每日 {{ clockLabel(me.endMinute) }} 下班（北京时间）{{
-              afterClose ? ' · 今日常规班次已结束' : ''
+            >{{ me.independent ? '个人' : '全馆' }}班次 {{ clockLabel(me.startMinute) }} –
+            {{ clockLabel(me.endMinute) }}（北京时间）{{
+              afterClose ? ' · 今日常规班次已结束' : beforeStart ? ' · 尚未到上班时间' : ''
             }}</small
           >
         </div>
         <div class="actions">
-          <Button v-if="isOff && !afterClose" size="small" :loading="a.pending" @click="punch('上班')"
+          <Button
+            v-if="isOff && !afterClose && !beforeStart"
+            size="small"
+            :loading="a.pending"
+            @click="punch('上班')"
             ><Clock3 />打卡上班</Button
           >
           <template v-if="!isOff">
@@ -163,28 +170,7 @@ async function punch(action: string) {
       >按上班日归集工时，扣除休息。任务按操作日统计，排除撤回记录和仿真馆员。到点下班或手动下班会暂停执行中的任务，保留原负责人和进度，可在任务页转派。</small
     >
   </article>
-  <Dialog v-model:visible="show" modal header="打卡记录" :style="{ width: 'min(680px,96vw)' }">
-    <div class="form">
-      <small>{{ range.find((r) => r.id === days)?.name }} · 北京时间 · 最多显示最近 100 次</small>
-      <RequestState v-if="!summary" label="打卡记录" :failed="failed" @retry="load" />
-      <p v-else-if="!summary.history.length" class="muted">本时段暂无打卡记录。</p>
-      <div v-for="s in summary?.history" :key="s.id" class="list-row stack gap6">
-        <div class="between">
-          <b>{{ name(s.userId) }}</b><Tag :value="s.reason || (s.resting ? '休息' : '在岗')" />
-        </div>
-        <span
-          >上班 {{ formatTime(s.started) }}　{{ s.ended ? '下班' : '预计下班' }}
-          {{ formatTime(s.ended ?? s.untilAt) }}</span
-        >
-        <small
-          >休息
-          {{ Math.floor((s.restMs + (s.resting ? Math.max(0, a.now - s.resting) : 0)) / minute) }} 分钟
-          {{ s.untilAt > s.planned ? ' · 已登记加班' : '' }}</small
-        >
-        <span v-if="s.stopped" class="warning">因{{ s.reason }}暂停 {{ s.stopped }} 项任务</span>
-      </div>
-    </div>
-  </Dialog>
+  <ShiftRecords v-if="show" :workers="workers" @close="show = false" />
   <Dialog
     :visible="!!choice"
     @update:visible="choice = ''"

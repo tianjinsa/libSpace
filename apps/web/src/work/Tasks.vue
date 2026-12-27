@@ -75,8 +75,9 @@ const attendanceOpen = ref(draft?.attendanceOpen ?? false)
 const filtersOpen = ref(draft?.filtersOpen ?? false)
 const tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
 const fromStats = a.role === 'admin' && r.query.from === 'stats'
-let openReportTask = fromStats && typeof r.query.id === 'string' && !draft
-const tab = ref(draft?.tab ?? (openReportTask ? '已完成' : r.query.id ? '全部' : '进行中'))
+const fromLedger = ['supplies', 'trace'].includes(String(r.query.from))
+let openReportTask = (fromStats || fromLedger) && typeof r.query.id === 'string' && !draft
+const tab = ref(draft?.tab ?? (openReportTask && fromStats ? '已完成' : r.query.id ? '全部' : '进行中'))
 function returnToStats() {
   if (history.state?.back?.split('?')[0] === a.link('stats').path) router.back()
   else void router.replace(a.link('stats'))
@@ -120,6 +121,7 @@ const q = ref(draft?.q ?? String(r.query.id || r.query.floor || '')),
   operation = ref(''),
   assignee = ref(''),
   handoff = ref(''),
+  purpose = ref(''),
   supplyId = ref(''),
   quantity = ref(1),
   actual = ref(1),
@@ -208,6 +210,7 @@ const canUndo = (t: Job) =>
   canWork.value &&
   !stoppedByShift(t) &&
   t.lastActor === a.user?.id &&
+  t.lastAction !== '撤回备品' &&
   t.lastTime &&
   a.now - t.lastTime <= 30 * minute
 const main = (t: Job) =>
@@ -233,6 +236,7 @@ function view(t: Job, op = '') {
   message.value = drafts[t.id] ?? (t.report || t.detail + ' · 已处理')
   resolved.value = true
   quantity.value = 1
+  purpose.value = ''
   supplyId.value = ''
   assignee.value = ''
   opened.value = true
@@ -310,7 +314,9 @@ async function run(t: Job, action: string, fromForm = false) {
       : {}),
     ...(action === '申请转派' ? { report: handoff.value.trim() } : {}),
     ...(action === '申请协助' ? { report: message.value } : {}),
-    ...(action === '申请备品' ? { supplyId: supplyId.value, qty: quantity.value } : {}),
+    ...(action === '申请备品'
+      ? { supplyId: supplyId.value, qty: quantity.value, report: purpose.value.trim() }
+      : {}),
   }
   if (await a.act('operate', data, action === '完成' ? '任务结果已保存' : '已' + action)) {
     previous.value = {
@@ -714,6 +720,18 @@ watch(opened, (open) => {
         /></label>
         <RequestState v-if="!details" label="工作照片" :failed="detailsFailed" @retry="reloadDetails" />
         <Photos v-else :id="task.id" :files="details.photos" @uploaded="reloadDetails" />
+        <div
+          v-if="operation === '完成' && taskClaims.some((c) => c.status === '已领用')"
+          class="note warn stack gap6"
+        >
+          <b>结单时将确认以下消耗，未使用的请先退库</b>
+          <RouterLink
+            v-for="c in taskClaims.filter((c) => c.status === '已领用')"
+            :key="c.id"
+            :to="a.link('supplies', { tab: 'claims', id: c.id })"
+            >{{ stock(c.supplyId) }} × {{ c.qty - c.returnedQty }} · 核对与退库</RouterLink
+          >
+        </div>
         <Button :disabled="!message.trim()" :loading="a.pending" @click="run(task, operation, true)">{{
           operation === '完成' ? '提交实际结果' : '通知主管并等待协助'
         }}</Button>
@@ -729,6 +747,13 @@ watch(opened, (open) => {
         /></label>
         <label
           >数量<InputNumber v-model="quantity" show-buttons :min="1" :max="200" :allow-empty="false"
+        /></label>
+        <label
+          >用途（选填，留空沿用任务说明）<Textarea
+            v-model="purpose"
+            maxlength="300"
+            rows="2"
+            placeholder="说明故障部位及预计用量"
         /></label>
         <small v-if="selectedStock && quantity > selectedStock.qty" class="warning"
           >当前库存不足，主管补充后可发放。</small
@@ -785,8 +810,13 @@ watch(opened, (open) => {
         <div v-if="taskClaims.length" class="stack gap6">
           <h3>关联备品</h3>
           <div v-for="claim in taskClaims" :key="claim.id" class="between">
-            <span>{{ stock(claim.supplyId) }} × {{ claim.qty }} · {{ claim.status }}</span>
-            <RouterLink :to="a.link('supplies')">查看</RouterLink>
+            <span
+              >{{ stock(claim.supplyId) }} × {{ claim.qty }} · {{ claim.status
+              }}{{ claim.returnedQty ? ' · 退回 ' + claim.returnedQty : '' }}</span
+            >
+            <RouterLink :to="a.link('supplies', { tab: 'claims', id: claim.id })">{{
+              admin && claim.status === '待处理' ? '审批' : '查看'
+            }}</RouterLink>
           </div>
         </div>
         <Photos

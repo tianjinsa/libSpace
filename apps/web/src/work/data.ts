@@ -9,22 +9,17 @@ export type Worker = User & {
   started: number | null
   planned: number | null
   untilAt: number | null
+  startMinute: number
   endMinute: number
+  defaultStart: number
+  defaultEnd: number
+  independent: number
 }
 export type Job = Task & {
   completedAt?: number | null
   lastActor?: string
   lastTime?: number
   handoff?: string
-}
-export type Movement = {
-  id: string
-  kind: string
-  qty: number
-  created: number
-  supplyId: string
-  taskId: string | null
-  actor: string
 }
 export type WorkData = {
   tasks: Job[]
@@ -35,7 +30,7 @@ export type WorkData = {
   stocks: Supply[]
   claims: Claim[]
   workers: Worker[]
-  movements: Movement[]
+  pending?: number
 }
 export function useWork(query?: () => string, view?: 'team', focus?: () => string) {
   const a = useApp()
@@ -59,7 +54,6 @@ export function useWork(query?: () => string, view?: 'team', focus?: () => strin
     stocks: [],
     claims: [],
     workers: workers.value,
-    movements: [],
     total: 0,
     waiting: 0,
     transfers: 0,

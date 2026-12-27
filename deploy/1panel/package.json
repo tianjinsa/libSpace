@@ -7,6 +7,7 @@
     "node": ">=22.15"
   },
   "scripts": {
+    "start:auto": "node --env-file-if-exists=.env auto.mjs",
     "start": "node --env-file-if-exists=.env start.mjs",
     "db:migrate": "node --env-file-if-exists=.env db.mjs migrate",
     "db:seed": "node --env-file-if-exists=.env db.mjs seed"

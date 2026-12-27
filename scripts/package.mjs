@@ -111,7 +111,7 @@ for (const kind of targets) {
   for (const doc of ['README.md']) cpSync(doc, stage + '/' + doc)
   if (panel) {
     const template = 'deploy/1panel/'
-    for (const file of ['start.mjs', 'db.mjs', '.env.example', 'DEPLOY-1PANEL.md'])
+    for (const file of ['auto.mjs', 'start.mjs', 'db.mjs', '.env.example', 'DEPLOY-1PANEL.md'])
       cpSync(template + file, stage + '/' + file)
     const manifest = JSON.parse(readFileSync(template + 'package.json', 'utf8'))
     writeFileSync(stage + '/package.json', JSON.stringify({ ...manifest, version }, null, 2) + '\n')
@@ -152,10 +152,19 @@ for (const kind of targets) {
     'apps/web/dist/index.html',
     'apps/server/dist/index.js',
     'apps/server/dist/cli.js',
-    'database/migrations/008_attendance.sql',
+    'apps/server/node_modules/mysql2/package.json',
+    'apps/server/node_modules/fastify/package.json',
+    'database/migrations/015_ledger_integrity.sql',
     'THIRD_PARTY_NOTICES.txt',
     ...(panel
-      ? ['package.json', 'start.mjs', '.env.example', 'apps/server/dist/panel-web.mjs']
+      ? [
+          'package.json',
+          'auto.mjs',
+          'db.mjs',
+          'start.mjs',
+          '.env.example',
+          'apps/server/dist/panel-web.mjs',
+        ]
       : ['deploy/libspace.service']),
   ])
     assert(files.includes(name + '/' + f), f)

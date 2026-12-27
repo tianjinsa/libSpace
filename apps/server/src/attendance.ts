@@ -1,5 +1,8 @@
 import {
-  defaultShiftEnd,
+  attendancePageSize,
+  type WorkHours,
+  type AttendanceHistory,
+  type ScheduleChange,
   libraryDay,
   day,
   minute,
@@ -14,11 +17,15 @@ import { assignPending } from './dispatch'
 
 const readShift = (c: Conn, id: string) =>
   one<Shift>(c, 'SELECT * FROM ls_shift WHERE activeUser=?', [id])
-async function endMinute(c: Conn, id: string) {
-  return (
-    (await one<{ endMinute: number }>(c, 'SELECT endMinute FROM ls_schedule WHERE userId=?', [id]))
-      ?.endMinute ?? defaultShiftEnd
+async function workHours(c: Conn, id: string) {
+  const hours = await one<WorkHours & { independent: number }>(
+    c,
+    `SELECT COALESCE(s.startMinute,d.startMinute) startMinute,COALESCE(s.endMinute,d.endMinute) endMinute,
+   s.userId IS NOT NULL independent FROM ls_shift_default d LEFT JOIN ls_schedule s ON s.userId=? WHERE d.id=1`,
+    [id],
   )
+  ensure(hours, '未配置全馆工作时间')
+  return hours
 }
 function rest(s: Shift, at: number) {
   return {
@@ -109,14 +116,19 @@ export async function punch(ctx: Context, action: string, minutes = 60) {
   const s = await readShift(c, id)
   if (action === '上班' || (action === '加班' && !s)) {
     ensure(!s, '已经在岗，无需重复打卡')
-    const close = libraryDay(now) + (await endMinute(c, id)) * minute
+    const hours = await workHours(c, id)
+    const start = libraryDay(now) + hours.startMinute * minute,
+      close = libraryDay(now) + hours.endMinute * minute
     const extra = action === '加班'
+    ensure(extra || now >= start, '尚未到上班时间，需要提前工作可选择加班')
     ensure(extra || close > now, '已过今日下班时间，可以手动开启加班')
     const planned = extra ? now : close
     await insert(c, 'shift', {
       id: uid(),
       userId: id,
       started: now,
+      plannedStart: extra ? null : start,
+      scheduleKind: extra ? '单独加班' : hours.independent ? '个人班次' : '全馆班次',
       planned,
       untilAt: planned + (extra ? minutes * minute : 0),
     })
@@ -141,20 +153,111 @@ export async function punch(ctx: Context, action: string, minutes = 60) {
   await refreshDuties(ctx)
   if (action === '上班' || action === '返岗') await assignPending(ctx)
 }
-export async function schedule(ctx: Context, id: string, end: number, skills: string[]) {
-  const { c } = ctx
+function validHours(hours: WorkHours) {
+  ensure(
+    hours.startMinute >= 0 && hours.startMinute < hours.endMinute && hours.endMinute < 1440,
+    '下班时间应晚于同日上班时间',
+    400,
+  )
+}
+export async function globalSchedule(ctx: Context, hours: WorkHours) {
+  validHours(hours)
+  const { startMinute, endMinute } = hours
+  await exec(ctx.c, 'UPDATE ls_shift_default SET startMinute=?,endMinute=? WHERE id=1', [
+    startMinute,
+    endMinute,
+  ])
+  await insert(ctx.c, 'schedule_change', {
+    actor: ctx.user.id,
+    created: ctx.now,
+    kind: '全馆班次',
+    startMinute,
+    endMinute,
+  })
+  change(ctx, 'staff', 'attendance')
+}
+export async function schedule(
+  ctx: Context,
+  b: { id: string; startMinute?: number; endMinute: number; inherit?: boolean; skills: string[] },
+) {
+  const { c } = ctx,
+    { id, skills } = b
   ensure(
     await one(c, "SELECT id FROM ls_user WHERE id=? AND role='staff' AND bot=0", [id]),
     '人员不存在',
   )
+  const prev = await workHours(c, id)
+  const start = b.startMinute ?? prev.startMinute,
+    end = b.endMinute
+  if (b.inherit) await exec(c, 'DELETE FROM ls_schedule WHERE userId=?', [id])
+  else {
+    validHours({ startMinute: start, endMinute: end })
+    await exec(
+      c,
+      'INSERT INTO ls_schedule(userId,startMinute,endMinute) VALUES (?,?,?) ON DUPLICATE KEY UPDATE startMinute=?,endMinute=?',
+      [id, start, end, start, end],
+    )
+  }
+  if (
+    b.inherit
+      ? prev.independent
+      : !prev.independent || prev.startMinute !== start || prev.endMinute !== end
+  ) {
+    const { startMinute, endMinute } = await workHours(c, id)
+    await insert(c, 'schedule_change', {
+      actor: ctx.user.id,
+      userId: id,
+      created: ctx.now,
+      kind: b.inherit ? '恢复全馆' : '个人班次',
+      startMinute,
+      endMinute,
+    })
+  }
   await exec(c, 'UPDATE ls_user SET skills=? WHERE id=?', [skills.join(','), id])
-  await exec(
-    c,
-    'INSERT INTO ls_schedule(userId,endMinute) VALUES (?,?) ON DUPLICATE KEY UPDATE endMinute=?',
-    [id, end, end],
-  )
   change(ctx, 'staff', 'attendance')
   await assignPending(ctx)
+}
+export async function shiftRecords(
+  c: Conn,
+  q: { staff?: string; from?: number; until?: number; changes?: boolean; page: number },
+): Promise<AttendanceHistory> {
+  const { changes, staff, from, until, page } = q
+  ensure(from == null || until == null || from < until, '起始日期不能晚于结束日期', 400)
+  const at = changes ? 's.created' : 's.started',
+    table = changes ? 'ls_schedule_change' : 'ls_shift'
+  const filters: string[] = [],
+    args: unknown[] = []
+  if (staff) {
+    filters.push('s.userId=?')
+    args.push(staff)
+  }
+  if (from != null) {
+    filters.push(at + '>=?')
+    args.push(from)
+  }
+  if (until != null) {
+    filters.push(at + '<?')
+    args.push(until)
+  }
+  const where = filters.length ? ' WHERE ' + filters.join(' AND ') : ''
+  const { total } = await one<{ total: number }>(
+    c,
+    'SELECT COUNT(*) total FROM ' + table + ' s' + where,
+    args,
+  )
+  const tail = where + ' ORDER BY ' + at + ' DESC,s.id DESC LIMIT ? OFFSET ?'
+  args.push(attendancePageSize, (page - 1) * attendancePageSize)
+  return {
+    total,
+    shifts: changes ? [] : await rows<Shift>(c, 'SELECT s.* FROM ls_shift s' + tail, args),
+    changes: changes
+      ? await rows<ScheduleChange>(
+          c,
+          'SELECT s.*,u.name actorName FROM ls_schedule_change s JOIN ls_user u ON u.id=s.actor' + tail,
+          args,
+        )
+      : [],
+  }
 }
 
 // A shift is attributed to the day it started, including any overtime past midnight.
@@ -164,7 +267,7 @@ export async function attendance(c: Conn, days: number, staff?: string): Promise
   const args = staff ? [from, staff] : [from]
   const shifts = await rows<Shift>(
     c,
-    'SELECT id,userId,started,planned,untilAt,ended,resting,restMs,restExtra,reason,stopped FROM ls_shift WHERE started>=?' +
+    'SELECT id,userId,started,plannedStart,scheduleKind,planned,untilAt,ended,resting,restMs,restExtra,reason,stopped FROM ls_shift WHERE started>=?' +
       (staff ? ' AND userId=?' : '') +
       ' ORDER BY started DESC',
     args,
