@@ -70,7 +70,8 @@ onMounted(() => {
   observer.observe(host.value!)
   draw()
 })
-watch(() => props.data, draw)
+// Snapshot refreshes also include unrelated metrics. Avoid replaying unchanged chart animations.
+watch(() => JSON.stringify(props.data), draw)
 onBeforeUnmount(() => {
   observer?.disconnect()
   chart?.dispose()

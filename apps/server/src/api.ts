@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Type as T } from '@sinclair/typebox'
 import type { TSchema, Static } from '@sinclair/typebox'
 import {
+  bookingStates,
   bookFields,
   bookStates,
   bookOrders,
@@ -25,7 +26,9 @@ import { digest, token, verify } from './security'
 import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
 import { cancelAffected, checkIn, correct, issueCode, release, reserve, statistics } from './study'
-import { overview, personal, analytics } from './views'
+import { overview, personal, analytics, currentStatistics, allTimeStatistics } from './views'
+import { periodReport, operationRecords } from './operations'
+import { measures, origins, type Period, type Breakdown } from '../../../packages/shared/operations'
 import { parkLifts, configure, modes, persist } from './simulation'
 import type { Publish } from './simulation'
 import {
@@ -322,11 +325,48 @@ export function register(app: FastifyInstance, publish: Publish) {
       ).n,
     }))
   })
+  const periodFields = {
+    from: num(0, Number.MAX_SAFE_INTEGER),
+    until: num(0, Number.MAX_SAFE_INTEGER),
+    source: choice([...origins]),
+  }
+  app.get('/api/analytics', { schema: { querystring: obj(periodFields) } }, async (req) => {
+    await current(req, admin)
+    return transaction((c) => periodReport(c, req.query as Period))
+  })
+  app.get(
+    '/api/analytics/records',
+    {
+      schema: {
+        querystring: obj({
+          ...periodFields,
+          through: num(0, Number.MAX_SAFE_INTEGER),
+          page: num(1, 1000000),
+          metric: choice([...measures]),
+          status: opt(choice([...bookingStates])),
+          date: opt(num(0, Number.MAX_SAFE_INTEGER)),
+          hour: opt(num(0, 23)),
+          kind: opt(str(30)),
+          book: opt(str(40)),
+          category: opt(str(60)),
+        }),
+      },
+    },
+    async (req) => {
+      await current(req, admin)
+      return operationRecords(db, req.query as Period & Breakdown & { through: number; page: number })
+    },
+  )
   app.get('/api/admin', async (req) => {
     await current(req, admin)
     return transaction(async (c) => {
       const w = await world(c)
-      return { world: w, stats: await analytics(c, w) }
+      const at = Date.now()
+      const view = query(req).view
+      if (view === 'snapshot') return { at, stats: await currentStatistics(c, w, at) }
+      if (view === 'totals')
+        return { at, stats: await allTimeStatistics(c), events: w.simulation.events }
+      return { world: w, stats: await analytics(c, w, at) }
     })
   })
   app.get('/api/students', async (req) => {

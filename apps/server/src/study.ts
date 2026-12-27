@@ -61,9 +61,10 @@ export async function release(ctx: Context, id: string) {
   ensure(b && ['已预约', '已签到'].includes(b.status), '预约不存在或已结束')
   ensure(b.status === '已签到' || (now <= b.starts + 30 * minute && now < b.ends), '已过签到期限')
   const status = b.status === '已签到' && now >= b.starts ? '已完成' : '已取消'
-  await exec(c, 'UPDATE ls_booking SET status=?,reason=? WHERE id=?', [
+  await exec(c, 'UPDATE ls_booking SET status=?,reason=?,finishedAt=? WHERE id=?', [
     status,
     status === '已完成' ? '提前结束' : '主动取消',
+    status === '已完成' ? Math.min(now, b.ends) : null,
     id,
   ])
   change(ctx, 'study')
@@ -175,7 +176,7 @@ export async function expire(ctx: Context, heartbeat: number) {
   }
   const ended = await exec(
     c,
-    "UPDATE ls_booking SET status='已完成' WHERE status='已签到' AND ends<=?",
+    "UPDATE ls_booking SET status='已完成',finishedAt=ends WHERE status='已签到' AND ends<=?",
     [now],
   )
   const list = await rows<Booking & { bot: number }>(

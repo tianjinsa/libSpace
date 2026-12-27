@@ -15,6 +15,10 @@ import Tag from 'primevue/tag'
 import { router } from './router'
 import App from './App.vue'
 import './style.css'
+import './endfield.css'
+import { initAppearance } from './appearance'
+
+initAppearance()
 
 const theme = definePreset(Aura, {
   semantic: {

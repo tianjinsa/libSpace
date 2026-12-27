@@ -3,6 +3,7 @@ import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   Bell,
+  Settings,
   LogOut,
   Menu,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
   Monitor,
 } from 'lucide-vue-next'
 import Toast from 'primevue/toast'
+import AppearanceDialog from './components/AppearanceDialog.vue'
 import RequestState from './components/RequestState.vue'
 import Drawer from 'primevue/drawer'
 import { useApp, roles, formatTime } from './store'
@@ -21,6 +23,7 @@ const a = useApp(),
   route = useRoute()
 const id = ref(''),
   pass = ref(''),
+  settings = ref(false),
   news = ref(false),
   menu = ref(false),
   clock = ref<number>()
@@ -73,9 +76,21 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <Toast position="top-center" />
+  <AppearanceDialog v-model="settings" />
   <main v-if="!a.logged" class="login">
     <form class="login-box" @submit.prevent="a.login(id.trim(), pass)">
-      <div class="brand"><img src="/logo.svg" alt="" />LibSpace <span>智阅空间</span></div>
+      <div class="between">
+        <div class="brand"><img src="/logo.svg" alt="" />LibSpace <span>智阅空间</span></div>
+        <button
+          type="button"
+          class="plain appearance"
+          title="界面设置"
+          aria-label="界面设置"
+          @click="settings = true"
+        >
+          <Settings />
+        </button>
+      </div>
       <h1>登录{{ roles[a.role] }}</h1>
       <p>让阅读与空间有序连接</p>
       <label
@@ -162,6 +177,9 @@ onBeforeUnmount(() => {
           :to="a.link('map', { floor: String(route.query.floor || 'F01') })"
           ><ArrowLeft />返回</RouterLink
         >
+        <button class="plain appearance" title="界面设置" aria-label="界面设置" @click="settings = true">
+          <Settings />
+        </button>
         <button class="plain bell" aria-label="消息通知" @click="news = true">
           <Bell /><i v-if="newest && newest !== lastSeen"></i>
         </button>

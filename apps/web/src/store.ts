@@ -132,6 +132,7 @@ export const useApp = defineStore('app', () => {
         from === 'study' ||
         from === 'records' ||
         from === 'books' ||
+        (from === 'stats' && role.value === 'admin') ||
         (from === 'tasks' && (page.value === 'map' || !!query.id))
       )
         query = { ...query, from }

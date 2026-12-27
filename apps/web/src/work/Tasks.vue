@@ -66,13 +66,27 @@ const saved: TaskDraft | undefined = history.state?.taskDraft
 const draft = saved && saved.owner === a.user?.id && saved.role === a.role ? saved : undefined
 const restoring = ref(!!draft)
 const tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
-const tab = ref(draft?.tab ?? (r.query.id ? '全部' : '进行中'))
+const fromStats = a.role === 'admin' && r.query.from === 'stats'
+let openReportTask = fromStats && typeof r.query.id === 'string' && !draft
+const tab = ref(draft?.tab ?? (openReportTask ? '已完成' : r.query.id ? '全部' : '进行中'))
+function returnToStats() {
+  if (history.state?.back?.split('?')[0] === a.link('stats').path) router.back()
+  else void router.replace(a.link('stats'))
+}
 const completed = computed(() => tab.value === '已完成')
 const historyList = useListView('history')
 if (draft) historyList.value = draft.list
-const kind = ref(draft?.kind ?? ''),
-  after = ref(draft?.after ?? ''),
-  before = ref(draft?.before ?? ''),
+function reportDate(value: unknown) {
+  return fromStats &&
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value))
+    ? value
+    : ''
+}
+const kind = ref(draft?.kind ?? (fromStats ? (taskKinds.find((k) => k === r.query.kind) ?? '') : '')),
+  after = ref(draft?.after ?? reportDate(r.query.after)),
+  before = ref(draft?.before ?? reportDate(r.query.before)),
   order = ref(draft?.order ?? 'latest')
 const orders = Object.entries(taskOrders).map(([id, label]) => ({ id, label }))
 const kinds = ['全部类型', ...taskKinds].map((label, i) => ({ id: i ? label : '', label }))
@@ -92,7 +106,13 @@ const q = ref(draft?.q ?? String(r.query.id || r.query.floor || '')),
   message = ref(''),
   resolved = ref(true)
 const byPlace = (id: string) => places.some((p) => p.id === id)
-const origin = ref(draft?.origin ?? '全部来源')
+const reportOrigin =
+  fromStats && r.query.source === 'human'
+    ? '人工业务'
+    : fromStats && r.query.source === 'sim'
+      ? '仿真业务'
+      : '全部来源'
+const origin = ref(draft?.origin ?? reportOrigin)
 const page = ref(draft?.page ?? 1),
   opened = ref(false)
 const rows = computed(() => taskPageSize(tab.value))
@@ -295,6 +315,11 @@ watch(
       page.value = last
       return
     }
+    if (openReportTask) {
+      openReportTask = false
+      const linked = tasks.value.find((t) => t.id === r.query.id)
+      if (linked) view(linked)
+    }
     if (draft && restoring.value) {
       restoring.value = false
       const selected = tasks.value.find((t) => t.id === draft.current) ?? info.value.focused
@@ -363,7 +388,10 @@ watch(opened, (open) => {
   <section class="content jobs paged" :class="{ narrow: !admin && !completed }">
     <div class="section-head">
       <div>
-        <h1>{{ admin ? '后勤任务' : '我的任务' }}</h1>
+        <div class="actions">
+          <h1>{{ admin ? '后勤任务' : '我的任务' }}</h1>
+          <Button v-if="fromStats" text size="small" @click="returnToStats">返回统计</Button>
+        </div>
         <p>
           {{
             completed

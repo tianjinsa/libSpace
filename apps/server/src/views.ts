@@ -191,31 +191,23 @@ export async function personal(c: Conn, w: World, id: string): Promise<Personal>
   )
   return { stats, bookings, loans, issues, holds }
 }
-export async function analytics(c: Conn, w: World) {
-  const now = Date.now()
-  const groups = async (table: string, column: string, where = '1=1', args: unknown[] = []) =>
-    rows<{ name: string; value: number }>(
-      c,
-      'SELECT ?? name,COUNT(*) value FROM ?? WHERE ' + where + ' GROUP BY ?? ORDER BY value DESC',
-      [column, 'ls_' + table, ...args, column],
-    )
-  const books = await groups('copy', 'status')
-  const bookings = await groups('booking', 'status')
-  const tasks = await groups('task', 'status')
-  const issues = await groups('issue', 'kind', "status<>'已解决'")
-  const hot = await rows(
+function groups(c: Conn, table: string, column: string, where = '1=1') {
+  return rows<{ name: string; value: number }>(
     c,
-    'SELECT b.title name,COUNT(*) value,b.shelf FROM ls_loan l JOIN ls_copy cp ON cp.id=l.copyId JOIN ls_book b ON b.id=cp.bookId GROUP BY b.id ORDER BY value DESC LIMIT 8',
+    'SELECT ?? name,COUNT(*) value FROM ?? WHERE ' + where + ' GROUP BY ?? ORDER BY value DESC',
+    [column, 'ls_' + table, column],
   )
-  const service = await one(
+}
+
+export async function currentStatistics(c: Conn, w: World, now = Date.now()) {
+  const books = await groups(c, 'copy', 'status')
+  const issues = await groups(c, 'issue', 'kind', "status<>'已解决'")
+  const service = await one<{ restricted: number; low: number; allocated: number }>(
     c,
-    `SELECT (SELECT COUNT(*) FROM ls_user WHERE banUntil>?) restricted,
- (SELECT COUNT(*) FROM ls_supply WHERE qty<=warn) low,
- (SELECT COALESCE(ROUND(AVG(changed-created)/60000,1),0) FROM ls_task WHERE status='已完成') avgMinutes,
- (SELECT COUNT(*) FROM ls_booking WHERE status='已签到' AND starts<=? AND ends>?) occupied,
- (SELECT COUNT(*) FROM ls_booking WHERE late=1) late,
- (SELECT COALESCE(SUM(allocated),0) FROM ls_book) allocated`,
-    [now, now, now],
+    `SELECT (SELECT COUNT(*) FROM ls_user WHERE role='student' AND banUntil>?) restricted,
+      (SELECT COUNT(*) FROM ls_supply WHERE qty<=warn) low,
+      (SELECT COALESCE(SUM(allocated),0) FROM ls_book) allocated`,
+    [now],
   )
   const live = await rows<{ target: string; checked: number | null }>(
     c,
@@ -245,6 +237,36 @@ export async function analytics(c: Conn, w: World) {
     if (state.power && !state.blocked) row.powered++
     usage.set(p.floor, row)
   }
+
+  const bySource = await rows(
+    c,
+    `SELECT IF(simulated,'仿真任务','人工任务') name,COUNT(*) value FROM ls_task
+ WHERE ${unfinished} GROUP BY simulated`,
+  )
+
+  return {
+    books,
+    issues,
+    service: { ...service, occupied: live.filter((b) => b.checked !== null).length },
+    workers: await workers(c, now),
+    usage: [...usage.values()],
+    bySource,
+  }
+}
+
+export async function allTimeStatistics(c: Conn) {
+  const bookings = await groups(c, 'booking', 'status')
+  const tasks = await groups(c, 'task', 'status')
+  const service = await one<{ avgMinutes: number; late: number }>(
+    c,
+    `SELECT (SELECT COALESCE(ROUND(AVG(changed-created)/60000,1),0) FROM ls_task WHERE status='已完成') avgMinutes,
+      (SELECT COUNT(*) FROM ls_booking WHERE late=1) late`,
+  )
+  const hot = await rows(
+    c,
+    'SELECT b.title name,COUNT(*) value,b.shelf FROM ls_loan l JOIN ls_copy cp ON cp.id=l.copyId JOIN ls_book b ON b.id=cp.bookId GROUP BY b.id ORDER BY value DESC LIMIT 8',
+  )
+
   const consumption = await rows(
     c,
     `SELECT s.name,SUM(IF(m.kind='消耗',m.qty,-m.qty)) value FROM ls_movement m
@@ -255,22 +277,13 @@ export async function analytics(c: Conn, w: World) {
     `SELECT b.category name,COUNT(*) value FROM ls_loan l JOIN ls_copy c ON c.id=l.copyId
  JOIN ls_book b ON b.id=c.bookId GROUP BY b.category ORDER BY value DESC LIMIT 8`,
   )
-  const bySource = await rows(
-    c,
-    `SELECT IF(simulated,'仿真任务','人工任务') name,COUNT(*) value FROM ls_task
- WHERE ${unfinished} GROUP BY simulated`,
-  )
-  return {
-    books,
-    bookings,
-    tasks,
-    issues,
-    hot,
-    service,
-    workers: await workers(c),
-    usage: [...usage.values()],
-    consumption,
-    genres,
-    bySource,
-  }
+
+  return { bookings, tasks, service, hot, consumption, genres }
+}
+
+// Preserve the existing combined payload for the demo scripts and older clients.
+export async function analytics(c: Conn, w: World, now = Date.now()) {
+  const current = await currentStatistics(c, w, now)
+  const allTime = await allTimeStatistics(c)
+  return { ...current, ...allTime, service: { ...current.service, ...allTime.service } }
 }

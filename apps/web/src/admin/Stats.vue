@@ -1,206 +1,388 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { RefreshCw, Activity, ChartNoAxesCombined, Radio, CalendarDays } from 'lucide-vue-next'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
-import { useApp, resources, levels, tierCapacity, publicShelves } from '../store'
-import type { World, FloorUsage } from '../store'
-import { RefreshCw, Activity, ChevronRight } from 'lucide-vue-next'
-import Chart from './Chart.vue'
-type Entry = { name: string; value: number; shelf?: string }
-type Stats = {
-  usage: FloorUsage[]
-  consumption: Entry[]
-  genres: Entry[]
-  bySource: Entry[]
-  books: Entry[]
-  bookings: Entry[]
-  tasks: Entry[]
-  issues: Entry[]
-  hot: Entry[]
-  workers: { name: string; load: number }[]
-  service: {
-    restricted: number
-    low: number
-    avgMinutes: number
-    occupied: number
-    late: number
-    allocated: number
-  }
+import { useApp, day, libraryDay, formatTime } from '../store'
+import {
+  origins,
+  maxReportDays,
+  type Origin,
+  type PeriodReport,
+} from '../../../../packages/shared/operations'
+import { dateKey, midnight, sourceNames, params, type Drill } from './report'
+import StatsSnapshot from './StatsSnapshot.vue'
+import PeriodCharts from './PeriodCharts.vue'
+import OperationDetails from './OperationDetails.vue'
+
+type Draft = {
+  owner: string
+  snapshot: boolean
+  totals: boolean
+  after: string
+  before: string
+  source: Origin
+  drill?: Drill
+  page: number
+  scroll: number
+  detailScroll: number
+  byDay: boolean
 }
 const a = useApp()
-const revision = ref(0)
-const {
-  data,
-  failed,
-  fetching: loading,
-  load,
-} = useQuery<{ world: World; stats: Stats }>(
-  () => 'admin',
-  () => revision.value,
-)
-const stats = computed(() => data.value?.stats)
-const total = (list: Entry[]) => list.reduce((n, b) => n + b.value, 0)
-const split = computed(() =>
-  stats.value
-    ? [
-        { title: '馆藏副本分布', items: stats.value.books },
-        { title: '预约状态', items: stats.value.bookings },
-        { title: '后勤任务状态', items: stats.value.tasks },
-        { title: '未解决问题分类', items: stats.value.issues },
-        { title: '待办任务来源', items: stats.value.bySource },
-      ]
-    : [],
-)
-const summary = computed(() => {
-  const s = stats.value
-  if (!s) return []
-  const c = s.service
-  return [
-    ['有效馆藏', total(s.books) - Number(s.books.find((b) => b.name === '已注销')?.value || 0), '册'],
-    [
-      '公开空间分配率',
-      ((c.allocated / (levels * tierCapacity * publicShelves.length)) * 100).toFixed(1),
-      '%',
-    ],
-    ['使用中资源', c.occupied, '/ ' + resources.length],
-    ['累计迟到', c.late, '次'],
-    ['预约受限', c.restricted, '人'],
-    ['低库存预警', c.low, '种'],
-    ['平均结单时间', c.avgMinutes, '分钟'],
-    ['仿真事件', data.value?.world.simulation.events, '次'],
-  ]
+const saved: Draft | undefined = history.state?.operations
+const draft = saved && saved.owner === a.user?.id ? saved : undefined
+if (saved) history.replaceState({ ...history.state, operations: null }, '')
+const today = computed(() => libraryDay(a.now))
+const totals = ref(draft?.totals ?? false)
+const snapshot = ref(draft?.snapshot ?? false),
+  snapshotBusy = ref(false)
+const after = ref(draft?.after ?? dateKey(today.value - 6 * day)),
+  before = ref(draft?.before ?? dateKey(today.value))
+const source = ref<Origin>(draft?.source ?? 'all')
+const from = computed(() => midnight(after.value)),
+  until = computed(() => midnight(before.value) + day)
+const drill = ref<Drill | undefined>(draft?.drill),
+  page = ref(draft?.page ?? 1),
+  byDay = ref(draft?.byDay ?? false)
+const detailScroll = ref(draft?.detailScroll ?? 0)
+const invalid = computed(() => {
+  if (!Number.isFinite(from.value) || !Number.isFinite(until.value) || from.value < 0)
+    return '请填写完整的起止日期'
+  if (until.value <= from.value) return '结束日期不能早于开始日期'
+  if (until.value > today.value + day) return '结束日期最晚为今天'
+  if (until.value - from.value > maxReportDays * day) return '单次最多查看 31 天，请缩短日期范围'
+  return ''
 })
-let timer: number
+function range(n: number) {
+  after.value = dateKey(today.value - (n - 1) * day)
+  before.value = dateKey(today.value)
+}
+const revision = ref(0)
+const { data, failed, fetching, load } = useQuery<PeriodReport>(
+  () =>
+    snapshot.value || invalid.value
+      ? ''
+      : 'analytics?' + params({ from: from.value, until: until.value, source: source.value }),
+  () => revision.value,
+  150,
+)
+const busy = computed(() => (snapshot.value ? snapshotBusy.value : fetching.value))
+const cutoff = computed(() => {
+  const result = data.value
+  if (!result) return ''
+  const stop = result.through === result.until ? '含结束日全天' : '截至 ' + formatTime(result.through)
+  return '北京时间 · ' + result.days.length + ' 天 · ' + stop
+})
+let dirty = false
+function refresh() {
+  dirty = false
+  revision.value++
+}
+// Batch business changes. A simulation clock tick alone does not refresh a report.
 watch(
-  () => a.stamp('books', 'study', 'issues', 'staff', 'supplies', 'sim'),
+  () =>
+    snapshot.value
+      ? a.stamp('books', 'study', 'staff', 'issues', 'supplies', 'map')
+      : a.stamp('books', 'study', 'staff'),
   () => {
-    if (!timer)
-      timer = window.setTimeout(() => {
-        timer = 0
-        revision.value++
-      }, 2000)
+    dirty = true
   },
 )
-onBeforeUnmount(() => clearTimeout(timer))
-function locate(i: number) {
-  const id = stats.value?.hot[i]?.shelf
-  if (id) a.locate(id)
+// Once a partial last day ends, let the same calendar selection settle to a complete day.
+watch(today, () => {
+  dirty = true
+})
+const timer = window.setInterval(() => {
+  if (!dirty || busy.value || document.hidden || drill.value) return
+  if (snapshot.value || (data.value && data.value.through < until.value)) refresh()
+}, 60000)
+onBeforeUnmount(() => clearInterval(timer))
+function open(value: Drill) {
+  page.value = 1
+  detailScroll.value = 0
+  drill.value = value
 }
+onBeforeRouteLeave((to) => {
+  if (!to.path.endsWith('/map') && to.query.from !== 'stats') return
+  const state: Draft = {
+    owner: a.user!.id,
+    after: after.value,
+    before: before.value,
+    source: source.value,
+    snapshot: snapshot.value,
+    totals: totals.value,
+    drill: drill.value ? { label: drill.value.label, filter: { ...drill.value.filter } } : undefined,
+    page: page.value,
+    scroll: document.querySelector('.page')?.scrollTop ?? 0,
+    detailScroll: document.querySelector('.operation-dialog .p-dialog-content')?.scrollTop ?? 0,
+    byDay: byDay.value,
+  }
+  history.replaceState({ ...history.state, operations: state }, '')
+})
+let scroll = draft?.scroll ?? 0
+function restore() {
+  if (scroll)
+    void nextTick(() => {
+      document.querySelector('.page')?.scrollTo(0, scroll)
+      scroll = 0
+    })
+}
+watch(
+  data,
+  (value) => {
+    if (value) restore()
+  },
+  { flush: 'post' },
+)
 </script>
 <template>
-  <div class="content">
-    <div class="section-head">
-      <div>
-        <h1>运营统计</h1>
-        <p>根据馆内实际业务记录汇总，包含人工与仿真操作。</p>
-      </div>
+  <div class="content operations">
+    <header class="section-head">
       <div class="actions">
-        <RouterLink :to="a.link('manage')" class="row"><Activity />仿真控制</RouterLink>
-        <Button severity="secondary" outlined :loading="loading" @click="load"><RefreshCw />刷新</Button>
+        <h1>运营统计</h1>
+        <div class="switcher tabs" role="group" aria-label="统计视角">
+          <button :aria-pressed="!snapshot" @click="snapshot = false">
+            <ChartNoAxesCombined />期间分析
+          </button>
+          <button :aria-pressed="snapshot" @click="snapshot = true"><Radio />全馆快照</button>
+        </div>
       </div>
-    </div>
-    <RequestState v-if="!stats" label="运营统计" :failed="failed" @retry="load" />
-    <div v-else class="metric-grid summary">
-      <div v-for="[name, value, unit] in summary" :key="String(name)" class="panel metric">
-        <small>{{ name }}</small><strong
-          >{{ value }} <small>{{ unit }}</small></strong
+      <div class="actions tools">
+        <RouterLink :to="a.link('manage')" class="row"><Activity />仿真控制</RouterLink>
+        <small v-if="data" class="asof" :title="cutoff" :aria-label="cutoff">
+          <span>{{ cutoff }}</span><time>{{
+            data.through === data.until ? data.days.length + ' 天' : formatTime(data.through).slice(-5)
+          }}</time>
+        </small>
+        <Button
+          severity="secondary"
+          outlined
+          size="small"
+          :loading="busy"
+          :disabled="!snapshot && !!invalid"
+          @click="refresh"
+          ><RefreshCw />刷新</Button
         >
       </div>
-    </div>
-    <section v-if="stats" class="panel floor-usage">
-      <div class="between wrap">
-        <h2>各层自习资源</h2>
-        <small>当前时段 · 八层按房间统计</small>
-      </div>
-      <div class="usage-grid muted">
-        <span>楼层</span><span>使用中</span><span>已预约</span><span>空闲</span><span>停用</span
-        ><span>总计</span>
-      </div>
-      <RouterLink
-        v-for="row in stats.usage"
-        :key="row.floor"
-        class="usage-grid"
-        :to="a.link('map', { floor: row.floor })"
-      >
-        <b>{{ row.floor }}</b><span>{{ row.occupied }}</span
-        ><span>{{ row.reserved }}</span
-        ><span class="good">{{ row.free }}</span
-        ><span>{{ row.blocked }}</span
-        ><span>{{ row.capacity }}</span
-        ><ChevronRight />
-      </RouterLink>
-    </section>
-    <div v-if="stats" class="two collapse">
-      <div v-for="card in split" :key="card.title" class="panel">
-        <div class="between">
-          <h2>{{ card.title }}</h2>
-          <b class="muted">合计 {{ total(card.items) }}</b>
+    </header>
+    <StatsSnapshot
+      v-if="snapshot"
+      v-model:expanded="totals"
+      :revision="revision"
+      @busy="snapshotBusy = $event"
+      @ready="restore"
+    />
+    <template v-else>
+      <section class="panel filters" aria-label="期间筛选">
+        <div class="switcher presets" role="group" aria-label="统计范围">
+          <button
+            v-for="n in [1, 7, 30]"
+            :key="n"
+            :aria-pressed="until === today + day && from === today - (n - 1) * day"
+            @click="range(n)"
+          >
+            {{ n === 1 ? '今天' : '近 ' + n + ' 天' }}
+          </button>
         </div>
-        <Chart :data="card.items" />
-      </div>
-      <div class="panel">
-        <h2>备品实际消耗</h2>
-        <Chart bar :data="stats.consumption" />
-      </div>
-      <div class="panel">
-        <div class="between">
-          <h2>热门借阅</h2>
-          <small>选择公开馆藏定位书架</small>
+        <div class="dates">
+          <CalendarDays /><input
+            v-model="after"
+            type="date"
+            aria-label="开始日期"
+            :max="dateKey(today)"
+            min="1970-01-02"
+          />
+          <span>至</span>
+          <input
+            v-model="before"
+            type="date"
+            aria-label="结束日期"
+            :max="dateKey(today)"
+            min="1970-01-02"
+          />
         </div>
-        <Chart bar :data="stats.hot" @pick="locate" />
-      </div>
-      <div class="panel">
-        <h2>借阅热门分类</h2>
-        <Chart bar :data="stats.genres" />
-      </div>
-      <div class="panel">
-        <div class="between">
-          <h2>人员负载</h2>
-          <small>未完成工作点数</small>
+        <div class="switcher sources" role="group" aria-label="业务来源">
+          <button v-for="id in origins" :key="id" :aria-pressed="source === id" @click="source = id">
+            {{ sourceNames[id] }}
+          </button>
         </div>
-        <Chart bar :data="stats.workers.map((w) => ({ name: w.name, value: w.load }))" />
-      </div>
-    </div>
+      </section>
+      <div v-if="invalid" role="alert" class="panel warning">{{ invalid }}</div>
+      <RequestState v-else-if="!data" label="期间统计" :failed="failed" @retry="load" />
+      <template v-else>
+        <small v-if="failed" role="alert" class="warning">刷新失败，保留上次结果</small>
+        <PeriodCharts :report="data" v-model:by-day="byDay" @open="open" />
+        <OperationDetails
+          v-if="drill"
+          :report="data"
+          :drill="drill"
+          :initial-scroll="detailScroll"
+          v-model:page="page"
+          @close="drill = undefined"
+        />
+      </template>
+    </template>
   </div>
 </template>
 <style scoped>
-.floor-usage {
-  gap: 0;
-}
-.floor-usage .between {
-  padding-bottom: 10px;
-}
-.usage-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr)) 16px;
-  align-items: center;
-  gap: 6px;
+.operations {
+  gap: 16px;
   font-variant-numeric: tabular-nums;
-  padding: 10px 2px;
-  font-size: 14px;
 }
-a.usage-grid {
-  border-top: 1px solid var(--line);
-  color: var(--ink);
+header .actions {
+  gap: 20px;
 }
-a.usage-grid:hover {
-  background: #eef2ff;
+.filters {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 18px;
 }
-a.usage-grid b {
+.switcher,
+.dates,
+.switcher button {
+  display: flex;
+  align-items: center;
+}
+.switcher {
+  border-radius: 10px;
+  background: #f1f5f9;
+  padding: 3px;
+  gap: 2px;
+}
+.switcher button {
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: 550;
+  font-size: 13px;
+  color: #53647e;
+  background: none;
+  border: 0;
+  padding: 8px 13px;
+  border-radius: 8px;
+}
+.switcher button:hover {
   color: var(--primary);
 }
-@media (max-width: 480px) {
-  .usage-grid {
-    font-size: 12px;
-    gap: 2px;
+.switcher button[aria-pressed='true'] {
+  color: var(--primary);
+  background: #fff;
+  box-shadow: 0 1px 4px #1e293b21;
+}
+.tabs {
+  background: #e2e8f0;
+}
+.tabs button {
+  font-size: 14px;
+}
+.sources {
+  margin-left: auto;
+}
+.sources button[aria-pressed='true'] {
+  background: var(--primary);
+  color: white;
+}
+.dates {
+  gap: 9px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dates input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  padding: 7px 9px;
+  background: #fff;
+  min-width: 0;
+}
+.asof {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.2;
+  white-space: nowrap;
+  margin-right: -10px;
+}
+.asof time {
+  display: none;
+}
+@media (max-width: 1120px) {
+  .asof span {
+    display: none;
+  }
+  .asof time {
+    display: inline;
+  }
+  .asof {
+    margin-right: 0;
   }
 }
-.summary {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+@media (max-width: 1050px) {
+  .dates {
+    order: 3;
+    width: 100%;
+  }
+  .dates input {
+    flex: 1;
+  }
 }
-@media (max-width: 860px) {
-  .summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 700px) {
+  .operations {
+    gap: 12px;
+  }
+  header .actions {
+    display: contents;
+  }
+  .tools a {
+    margin-left: auto;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .tabs {
+    order: 3;
+    width: 100%;
+  }
+  .switcher button {
+    flex: 1;
+    padding: 8px 6px;
+  }
+  .filters {
+    padding: 10px;
+    gap: 8px;
+  }
+  .filters > * {
+    width: 100%;
+  }
+  .dates {
+    order: 1;
+    gap: 6px;
+  }
+  .dates input {
+    padding: 7px 4px;
+    width: 0;
+  }
+  .dates svg {
+    display: none;
+  }
+  .sources {
+    order: 2;
+  }
+  .asof {
+    font-size: 11px;
+  }
+}
+@media (max-width: 365px) {
+  .tools a svg {
+    display: none;
+  }
+  header {
+    gap: 5px;
+  }
+  header h1 {
+    font-size: 19px;
   }
 }
 </style>

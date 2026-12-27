@@ -213,8 +213,8 @@ export async function admitReaders(ctx: Context, random: () => number) {
   if (exits.length) {
     await exec(
       c,
-      "UPDATE ls_booking SET status='已完成',reason='仿真读者离座返程' WHERE id IN (?) AND status='已签到'",
-      [exits],
+      "UPDATE ls_booking SET status='已完成',finishedAt=LEAST(ends,?),reason='仿真读者离座返程' WHERE id IN (?) AND status='已签到'",
+      [now, exits],
     )
     change(ctx, 'study')
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
 import DataTable from 'primevue/datatable'
@@ -9,7 +10,7 @@ import { Search, Settings2 } from 'lucide-vue-next'
 import { useApp, formatTime } from '../store'
 import type { StudentInfo, Booking, Policy, World } from '../store'
 const a = useApp(),
-  tab = ref('预约行为'),
+  tab = ref(useRoute().query.tab === 'restricted' ? '受限学生' : '预约行为'),
   q = ref(''),
   policy = ref<Policy>(),
   edit = ref(false),

@@ -96,6 +96,58 @@ try {
     if (req.method() !== 'GET') writes.push(key)
     if (key === 'overview') return send(overview)
     if (key === 'students') return send({ students: [], missed: [] })
+    if (key === 'analytics') {
+      const q = url.searchParams,
+        source = q.get('source'),
+        from = Number(q.get('from')),
+        until = Number(q.get('until'))
+      const none = { total: 0, elapsed: 0, overdue: 0 }
+      return send({
+        source,
+        from,
+        until,
+        through: now,
+        seats: 1841,
+        hours: [],
+        bookings: [],
+        popular: [],
+        categories: [],
+        days: Array.from({ length: (until - from) / 86400000 }, (_, i) => ({
+          date: from + i * 86400000,
+          human: 0,
+          sim: i === 0 && source !== 'human' ? 1 : 0,
+          tasks: none,
+        })),
+        completions: { human: none, sim: none },
+        kinds: [],
+      })
+    }
+    if (key === 'analytics/records') {
+      const q = url.searchParams
+      if (
+        q.get('metric') !== 'loans' ||
+        q.get('source') !== 'sim' ||
+        q.get('date') !== q.get('from') ||
+        Number(q.get('through')) !== now
+      )
+        errors.push('丢失统计筛选')
+      return send({
+        total: 1,
+        items: [
+          {
+            id: 'loan01',
+            actor: '测试读者',
+            simulated: 1,
+            at: Number(q.get('date')),
+            target: sample.shelf,
+            status: '已归还',
+            title: sample.title,
+            copyId: 'A1-01',
+            returned: now,
+          },
+        ],
+      })
+    }
     if (key === 'books') return send({ items: [sample], total: 1, facets: [] })
     if (key === 'me')
       return send({ stats: { banUntil: 0 }, bookings: [], loans: [], issues: [], holds: [] })
@@ -170,6 +222,30 @@ try {
   await button('重新加载').click()
   await page.locator('.p-datatable').waitFor()
 
+  const report = await delay('analytics?')
+  await page.goto(root + '/admin/stats')
+  await page.getByText('正在加载期间统计…').waitFor()
+  assert.equal(await page.locator('.empty-period,.kpi').count(), 0)
+  await report.unblock()
+  await page.locator('.kpi').first().waitFor()
+  await page.route('**/api/analytics?**', failure, { times: 1 })
+  await button('人工业务').click()
+  await button('重新加载').waitFor()
+  assert.equal(await page.locator('.empty-period,.kpi').count(), 0)
+  await button('重新加载').click()
+  await page.locator('.empty-period').waitFor()
+  await button('仿真业务').click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.trend').last().locator('.columns button').first().click()
+  const drill = page.locator('.operation-dialog')
+  await drill.getByText(sample.title).waitFor()
+  assert.ok(await page.locator('.page').evaluate((e) => e.scrollWidth <= e.clientWidth))
+  assert.ok(await drill.evaluate((e) => e.scrollWidth <= e.clientWidth))
+  await drill.locator('article button').click()
+  await button('返回统计').click()
+  await drill.getByText(sample.title).waitFor()
+  assert.equal(await button('仿真业务').getAttribute('aria-pressed'), 'true')
+  await page.setViewportSize({ width: 1440, height: 850 })
   const rows = page.locator('.history-list tbody tr')
   await page.goto(root + '/admin/tasks')
   await page.locator('.task-card').waitFor()
@@ -272,7 +348,7 @@ try {
   assert.equal(borrowed, 1)
   assert.deepEqual(writes, [])
   assert.deepEqual(errors, [])
-  console.log('异步加载、失败重试、乱序筛选、任务返回、预约草稿和借阅确认检查通过')
+  console.log('异步加载、失败重试、乱序筛选、统计下钻、任务返回、预约草稿和借阅确认检查通过')
 } finally {
   await browser.close()
 }
