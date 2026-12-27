@@ -1,50 +1,54 @@
-/* Saira, SIL Open Font License 1.1. Only requested by the alternate theme. */
+/* Opt-in theme. Controls rendered by PrimeVue portals inherit the same document scope. */
+@import './endfield/shell.css';
+@import './endfield/controls.css';
+@import './endfield/overlays.css';
+@import './endfield/workspace.css';
+@import './endfield/map.css';
+
+/* Saira (SIL OFL 1.1) is bundled locally and only used by this theme. */
 @font-face {
-  font-family: 'Saira';
+  font-family: 'LibSpace Saira';
   src: url('/fonts/Saira-var.woff2') format('woff2');
-  font-style: normal;
-  font-weight: 100 900;
+  font-weight: 400 800;
+  font-stretch: 100% 125%;
   font-display: swap;
 }
-.login-box > .between:first-child .appearance {
-  align-self: flex-start;
-}
-@media (max-width: 375px) {
-  .top {
-    gap: 4px;
-    padding-inline: 8px;
-  }
-  .top .account {
-    gap: 2px;
-    padding-left: 2px;
-  }
-  .top .brand {
-    gap: 4px;
-  }
-}
-@media (min-width: 861px) and (max-width: 1080px) {
-  .shell:not(.admin) .top {
-    gap: 7px;
-    padding-inline: 12px;
-  }
-  .top .horizontal a {
-    padding-inline: 7px;
-  }
-  .top .brand span {
-    display: none;
-  }
-}
-/* Scoped on the document so teleported overlays and menus follow the shell. */
+
 :root[data-skin='endfield-blue'] {
+  --ef-paper: #fff;
+  --ef-raised: #fafafa;
+  --ef-inset: #f2f2f2;
+  --ef-card: #f4f4f4;
+  --ef-band: #e6e6e6;
+  --ef-rule: #b2b2b2;
+  --ef-dim: #5e5e5e;
+  --ef-control: #383838;
+  --ef-focus: #005ac9;
+  --ef-on-ink: #60bdff;
+  --ef-tint: #e2f1ff;
+  --ef-cast: 0 0 12px #0000001a;
+  --ef-float: 0 6px 24px #0002;
+  --ef-hatch: repeating-linear-gradient(
+    -45deg,
+    rgba(25, 25, 25, 0.05) 0 1.9px,
+    transparent 1.9px 4.243px
+  );
+  --ef-hatch-light: repeating-linear-gradient(-45deg, #fff1 0 1.55px, transparent 1.55px 4.243px);
+  --ef-dots: radial-gradient(circle at center, #19191914 1px, transparent 1.2px);
+  --ef-tech:
+    'LibSpace Saira', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ef-fast: 200ms;
+  --ef-base: 300ms;
+  --ef-snap: ease-in-out;
   --primary: #0061d5;
-  --signal: #54b4ff;
-  --line: #d3d7da;
-  --muted: #59646e;
-  --ink: #171b20;
-  --soft: #f3f5f6;
+  --line: #d9d9d9;
+  --ink: #191919;
+  --muted: var(--ef-dim);
+  --soft: var(--ef-inset);
+  --card: var(--ef-card);
   --radius: 0px;
   --shadow: none;
-  --stripes: repeating-linear-gradient(-60deg, currentColor 0 2px, transparent 2px 5px);
+
   --p-primary-50: #eef6ff;
   --p-primary-100: #dcecff;
   --p-primary-200: #badaff;
@@ -59,642 +63,82 @@
   --p-primary-color: var(--primary);
   --p-primary-hover-color: #0051b6;
   --p-primary-active-color: #003d90;
-  --p-highlight-background: #dfedff;
-  --p-highlight-color: #004fae;
-  --p-highlight-focus-background: #c8e3ff;
-  --p-highlight-focus-color: #003c88;
-  --p-form-field-focus-border-color: var(--primary);
+  --p-highlight-background: var(--ef-band);
+  --p-highlight-color: var(--ink);
+  --p-highlight-focus-background: var(--line);
+  --p-highlight-focus-color: var(--ink);
   --p-content-border-color: var(--line);
-  --p-form-field-border-color: #bcc4cb;
+  --p-content-color: var(--ink);
+  --p-form-field-focus-border-color: var(--ink);
+  --p-form-field-border-color: var(--ef-rule);
+  --p-text-color: var(--ink);
+  --p-text-muted-color: var(--muted);
   --p-border-radius-xs: 1px;
   --p-border-radius-sm: 2px;
-  --p-border-radius-md: 2px;
-  --p-border-radius-lg: 3px;
-  --p-border-radius-xl: 4px;
-  background: #e8eaec;
-  color: #20262c;
-  font-family: 'Saira', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+  --p-border-radius-md: 4px;
+  --p-border-radius-lg: 4px;
+  --p-border-radius-xl: 6px;
+  --p-transition-duration: var(--ef-fast);
+  --p-focus-ring-color: var(--ef-focus);
+  --p-overlay-popover-shadow: var(--ef-cast);
+  color: var(--ink);
+  background: var(--ef-paper);
+  font-family: var(--ef-tech);
   font-variant-numeric: tabular-nums;
-}
-:root[data-skin='endfield-blue'] :is(h1, h2, h3, h4, .p-dialog-title, .p-drawer-title) {
-  color: var(--ink);
-  letter-spacing: 0.01em;
-  font-weight: 700;
-}
-:root[data-skin='endfield-blue'] :is(h1, .p-dialog-title, .p-drawer-title)::before {
-  content: '';
-  display: inline-block;
-  width: 0.5em;
-  height: 0.84em;
-  margin: 0 0.42em 0 0.12em;
-  background: linear-gradient(90deg, var(--primary) 57%, transparent 57% 74%, var(--primary) 74%);
-  transform: skew(-16deg);
-  vertical-align: -0.015em;
-}
-:root[data-skin='endfield-blue'] :is(.page:not(.mapPage), .login) {
-  background:
-    radial-gradient(#26313e1c 0.8px, transparent 1px) 0 0/18px 18px,
-    #e8eaeb;
-}
-:root[data-skin='endfield-blue'] .login {
-  background-image: url('/contours.svg'), radial-gradient(#26313e26 0.8px, transparent 1px);
-  background-size:
-    cover,
-    18px 18px;
-  background-position: center;
-}
-:root[data-skin='endfield-blue'] .login-box {
-  border: 1px solid #b8c0c5;
-  border-top: 5px solid var(--ink);
-  box-shadow: 0 10px 26px #11192013;
-  border-radius: 0;
-  position: relative;
-}
-:root[data-skin='endfield-blue'] .login-box::after {
-  content: '';
-  position: absolute;
-  right: -1px;
-  top: -5px;
-  width: 26%;
-  height: 5px;
-  color: white;
-  background: var(--stripes), var(--primary);
-}
-:root[data-skin='endfield-blue'] .login-box .brand {
-  color: var(--ink);
-}
-:root[data-skin='endfield-blue'] .login-box .brand img {
-  filter: hue-rotate(-30deg) saturate(1.5);
-}
-:root[data-skin='endfield-blue'] .brand {
-  letter-spacing: -0.02em;
-  font-weight: 750;
-}
-:root[data-skin='endfield-blue'] .rail {
-  background: #191c20;
-  border-right: 1px solid #3c4145;
-}
-:root[data-skin='endfield-blue'] .rail :is(small, .rail-bottom) {
-  color: #aab3bc;
-  letter-spacing: 0.07em;
-}
-:root[data-skin='endfield-blue'] .rail nav small {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-:root[data-skin='endfield-blue'] .rail nav small::after {
-  content: '';
-  height: 1px;
-  flex: 1;
-  background: #393e44;
-}
-:root[data-skin='endfield-blue'] .rail nav a {
-  color: #dae0e4;
-  border-radius: 0;
-  position: relative;
-}
-:root[data-skin='endfield-blue'] .rail nav a:hover {
-  background: #2b323a;
-  color: white;
-}
-:root[data-skin='endfield-blue'] .rail nav a.router-link-active {
-  background: linear-gradient(90deg, #0061d5, #086ee4);
-  color: white;
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
-  box-shadow: inset 3px 0 var(--signal);
-}
-:root[data-skin='endfield-blue'] .rail nav a.router-link-active::after {
-  content: '';
-  position: absolute;
-  right: 10px;
-  top: 8px;
-  height: 8px;
-  width: 20px;
-  background: var(--stripes);
-  opacity: 0.6;
-}
-:root[data-skin='endfield-blue'] .top {
-  background: #1a1e22;
-  color: white;
-  border-bottom: 1px solid #33383d;
-}
-:root[data-skin='endfield-blue'] .top :is(.brand, .account, .crumb b) {
-  color: #fff;
-}
-:root[data-skin='endfield-blue'] .top .brand img {
-  filter: brightness(0) invert(1);
-}
-:root[data-skin='endfield-blue'] .top :is(.brand span, .crumb, .connection, .plain, .horizontal a) {
-  color: #c8d1da;
-}
-:root[data-skin='endfield-blue'] .top .escape-link {
-  color: #ff9692;
-}
-:root[data-skin='endfield-blue'] .top .account {
-  border-color: #464c53;
-}
-:root[data-skin='endfield-blue'] .top .avatar {
-  background: #2e3e50;
-  color: #a4d6ff;
-  border: 1px solid #4d739f;
-}
-:root[data-skin='endfield-blue'] .top .plain:hover,
-:root[data-skin='endfield-blue'] .top .plain:focus-visible {
-  background: #303a44;
-  color: var(--signal);
-}
-:root[data-skin='endfield-blue'] .top .horizontal {
-  background: #1a1e22;
-  border-color: #383f46;
-}
-:root[data-skin='endfield-blue'] .top .horizontal a.router-link-active {
-  color: var(--signal);
-  border-color: var(--signal);
-  background: linear-gradient(0deg, #248bff22, transparent);
-}
-:root[data-skin='endfield-blue'] .mobile-menu .router-link-active {
-  background: #deedff;
-  color: var(--primary);
-  box-shadow: inset 3px 0 var(--primary);
-}
-:root[data-skin='endfield-blue']
-  :is(
-    .p-button,
-    .p-inputtext,
-    .p-select,
-    .p-textarea,
-    .p-tag,
-    .p-select-overlay,
-    .p-select-option,
-    .tabs button,
-    .plain,
-    .badge,
-    .icon-box,
-    .mobile-menu a,
-    .switcher,
-    .switcher button,
-    .dates input,
-    .p-paginator button,
-    .p-paginator,
-    .p-datepicker-panel
-  ) {
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] :is(.p-select, .p-button, .p-inputtext, .p-textarea) {
-  box-shadow: none;
-}
-:root[data-skin='endfield-blue']
-  .p-button:not(
-    .p-button-text,
-    .p-button-outlined,
-    .p-button-danger,
-    .p-button-secondary,
-    .p-button-success,
-    .p-button-warn,
-    .p-button-info,
-    .p-button-contrast,
-    .p-button-link,
-    .p-button-icon-only
-  ) {
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
-}
-:root[data-skin='endfield-blue'] .p-button:focus-visible {
-  clip-path: none !important;
-}
-:root[data-skin='endfield-blue'] :is(.p-dialog, .p-drawer, .p-popover) {
-  border-radius: 0;
-  box-shadow: 0 12px 36px #0a101c26;
-  border: 1px solid #b8bdc5;
-  border-top: 4px solid #1b1e23;
-}
-:root[data-skin='endfield-blue'] :is(.p-dialog-header, .p-drawer-header) {
-  background: linear-gradient(90deg, #eef1f4, #fff);
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--line);
-}
-:root[data-skin='endfield-blue'] :is(.p-dialog-mask, .p-drawer-mask) {
-  background-color: #11192269;
-}
-:root[data-skin='endfield-blue']
-  :is(
-    .panel,
-    .kpi,
-    .book-card,
-    .seat-card,
-    .task-card,
-    .metric,
-    .filters,
-    .history-list,
-    .floor-title,
-    .map-numbers,
-    .legend,
-    .floor-list,
-    .zoom-buttons,
-    .suggest,
-    .return-link
-  ) {
-  border-radius: var(--radius);
-  border-color: var(--line);
-  box-shadow: var(--shadow);
-}
-:root[data-skin='endfield-blue'] :is(.switcher, .p-datatable-thead > tr > th) {
-  background: #e0e4e7;
-  color: #404a54;
-}
-:root[data-skin='endfield-blue'] .switcher button[aria-pressed='true'] {
-  background: #1c232b;
-  color: white;
-  box-shadow: inset 0 -3px var(--signal);
-}
-:root[data-skin='endfield-blue'] .sources button[aria-pressed='true'],
-:root[data-skin='endfield-blue'] .floor-list button.active {
-  background: var(--primary);
-  color: white;
-  box-shadow: none;
-}
-:root[data-skin='endfield-blue'] .kpi {
-  border-left: 3px solid var(--primary);
-}
-:root[data-skin='endfield-blue'] .kpi:hover {
-  border-color: var(--primary);
-  box-shadow: 0 2px 0 #0061d530;
-}
-:root[data-skin='endfield-blue'] .kpi strong {
-  letter-spacing: 0;
-  font-weight: 650;
-}
-:root[data-skin='endfield-blue'] .operations :is(.asof, .note) {
-  color: var(--muted);
-  background: none;
-}
-:root[data-skin='endfield-blue'] :is(.floor-list, .zoom-buttons) {
-  background: #20252af5;
-  border: 1px solid #3c454d;
-  box-shadow: 0 3px 7px #0e172326;
-}
-:root[data-skin='endfield-blue'] :is(.floor-list, .zoom-buttons) button:not(.active) {
-  color: #e2e8ed;
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] :is(.floor-list, .zoom-buttons) button:not(.active):hover {
-  background: #34465b;
-  color: var(--signal);
-}
-:root[data-skin='endfield-blue'] .floor-list button.active {
-  border-radius: 0;
-  box-shadow: inset 3px 0 var(--signal);
-}
-:root[data-skin='endfield-blue'] .floor-title {
-  border-left: 3px solid var(--primary);
-}
-:root[data-skin='endfield-blue'] .map-toolbar {
-  border-color: #b7bec4;
-}
-:root[data-skin='endfield-blue']
-  :is(
-    .result-view,
-    .result-view button,
-    .catalogue .query,
-    .catalogue .states button,
-    .catalogue .stock,
-    .catalogue .status,
-    .catalogue .merge,
-    .catalogue .cover,
-    .catalogue .versions
-  ) {
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] .result-view {
-  padding: 0;
-  gap: 0;
-  border-color: var(--line);
-}
-:root[data-skin='endfield-blue'] .result-view button[aria-pressed='true'],
-:root[data-skin='endfield-blue'] .catalogue .states button[aria-pressed='true'] {
-  background: var(--primary);
-  color: white;
-  border-color: var(--primary);
-}
-:root[data-skin='endfield-blue'] .resource-heading .icon-box {
-  color: var(--primary);
-  background: #e8f2ff;
-}
-:root[data-skin='endfield-blue'] .catalogue .stock {
-  background: #f0f2f4;
-  padding-block: 7px;
-}
-:root[data-skin='endfield-blue'] .catalogue .states {
-  gap: 1px;
-}
-:root[data-skin='endfield-blue'] .catalogue .states button {
-  border: 0;
-  box-shadow: 0 0 0 1px var(--line);
-}
-:root[data-skin='endfield-blue'] .catalogue-body.split {
-  gap: 8px;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) {
-  grid-template-columns: repeat(auto-fill, minmax(min(284px, 100%), 1fr));
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .cover {
-  width: 68px;
-  height: 104px;
-  gap: 3px;
-  padding: 8px;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .cover strong {
-  font-size: 11px;
-  line-height: 1.3;
-  -webkit-line-clamp: 2;
-  flex-shrink: 0;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .book-face {
-  gap: 10px;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .metadata {
-  gap: 3px;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .book-actions {
-  padding-top: 4px;
-}
-:root[data-skin='endfield-blue'] .catalogue .book-grid:not(.book-list) .book {
-  padding-bottom: 5px;
-}
+  font-stretch: 112%;
 
-@media (prefers-reduced-motion: no-preference) {
-  :root[data-skin='endfield-blue'] :is(.rail nav a, .p-button, .plain, .skin-grid button) {
-    transition:
-      color 0.14s cubic-bezier(0.22, 1, 0.36, 1),
-      background-color 0.14s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.14s ease;
+  & :is(h1, h2, h3, h4) {
+    color: var(--ink);
+    letter-spacing: 0;
+    font-weight: 700;
   }
-}
-
-/* Adjacent cells share a one-pixel rule. No filler cells on partial pages. */
-:root[data-skin='endfield-blue'] .rail {
-  width: 182px;
-  padding: 14px 0 10px;
-}
-:root[data-skin='endfield-blue'] .rail .brand {
-  padding-inline: 16px;
-}
-:root[data-skin='endfield-blue'] .rail nav small {
-  margin: 16px 14px 6px;
-}
-:root[data-skin='endfield-blue'] .rail nav a {
-  height: 39px;
-  margin: 0;
-  border-radius: 0;
-  border-bottom: 1px solid #30353b;
-  padding-inline: 16px;
-  gap: 11px;
-}
-:root[data-skin='endfield-blue'] .rail nav a.router-link-active {
-  clip-path: none;
-}
-:root[data-skin='endfield-blue'] .rail-bottom {
-  padding: 14px;
-}
-:root[data-skin='endfield-blue'] .top {
-  min-height: 50px;
-}
-:root[data-skin='endfield-blue'] .top .horizontal {
-  gap: 0;
-}
-:root[data-skin='endfield-blue'] .horizontal a {
-  border-inline-start: 1px solid #353a40;
-}
-:root[data-skin='endfield-blue'] .horizontal a:last-child {
-  border-inline-end: 1px solid #353a40;
-}
-@media (min-width: 1081px) {
-  :root[data-skin='endfield-blue'] .top .horizontal a {
-    padding-inline: 14px;
+  & :is(label, .muted, small) {
+    font-variant-numeric: tabular-nums;
   }
-}
-:root[data-skin='endfield-blue'] .page .content {
-  padding: 14px clamp(12px, 1.5vw, 26px) 28px;
-  gap: 10px;
-}
-:root[data-skin='endfield-blue'] .content:not(.narrow, .lighting) {
-  max-width: 1600px;
-}
-:root[data-skin='endfield-blue'] .section-head h1 {
-  font-size: 1.46rem;
-}
-:root[data-skin='endfield-blue'] .content h2 {
-  font-size: 1.11rem;
-}
-:root[data-skin='endfield-blue'] .content .section-head p {
-  margin-top: 2px;
-  line-height: 1.45;
-}
-:root[data-skin='endfield-blue'] .content:not(.lighting) .panel {
-  padding: 12px 14px;
-  gap: 9px;
-}
-:root[data-skin='endfield-blue']
-  :is(
-    .book-grid,
-    .seat-grid,
-    .task-grid,
-    .kpis,
-    .pairs,
-    .metric-grid,
-    .operations > .two,
-    .grid:has(> .panel),
-    .two:has(> .panel):not(.start)
-  ) {
-  gap: 1px;
-  align-items: stretch;
-}
-:root[data-skin='endfield-blue']
-  :is(.book-grid, .seat-grid, .task-grid, .kpis, .pairs, .metric-grid, .grid, .two:not(.start))
-  > .panel,
-:root[data-skin='endfield-blue'] .operations > .panel {
-  border: 0;
-  box-shadow: 0 0 0 1px var(--line);
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] .page .content.operations {
-  gap: 1px;
-}
-:root[data-skin='endfield-blue'] .operations > .section-head {
-  padding: 6px 12px;
-  background: #f6f7f8;
-  box-shadow: 0 0 0 1px var(--line);
-}
-:root[data-skin='endfield-blue'] .operations .panel.filters {
-  padding: 8px 12px;
-  gap: 8px 14px;
-}
-:root[data-skin='endfield-blue'] .operations .kpis .kpi {
-  gap: 3px;
-  padding: 10px 14px 11px;
-}
-:root[data-skin='endfield-blue'] .operations .kpi .name i {
-  height: 23px;
-  width: 23px;
-  border-radius: 0;
-  background: transparent;
-  color: var(--tone);
-}
-:root[data-skin='endfield-blue'] .kpi:first-child {
-  --tone: var(--primary);
-}
-:root[data-skin='endfield-blue'] .operations .kpi strong {
-  line-height: 1.2;
-  font-size: clamp(21px, 2vw, 27px);
-}
-:root[data-skin='endfield-blue'] :is(.kpi, .book, .resource, .task-card):hover,
-:root[data-skin='endfield-blue'] .content .kpi:hover:enabled {
-  background: #f5f9ff;
-  box-shadow:
-    inset 0 2px var(--primary),
-    0 0 0 1px var(--line);
-}
-:root[data-skin='endfield-blue'] .content :is(.resource.preferred, .task-card.running) {
-  box-shadow:
-    inset 3px 0 var(--primary),
-    0 0 0 1px var(--line);
-}
-:root[data-skin='endfield-blue'] .operations .pairs > .panel {
-  gap: 6px;
-  padding: 12px 15px;
-}
-:root[data-skin='endfield-blue'] .operations .trend .columns i.human,
-:root[data-skin='endfield-blue'] .trend .legend span:not(.sim)::before {
-  background: var(--primary);
-}
-:root[data-skin='endfield-blue']
-  .operations
-  :is(.columns button i, .distribution, .efficiency, .line, .hint, .grouping, .grouping button) {
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] .operations .pairs .between > h2 {
-  border-left: 3px solid var(--primary);
-  padding-left: 8px;
-}
-:root[data-skin='endfield-blue'] .operations .pairs .line {
-  min-height: 30px;
-}
-:root[data-skin='endfield-blue'] .operations .switcher,
-:root[data-skin='endfield-blue'] .lighting .levels,
-:root[data-skin='endfield-blue'] .operations .grouping {
-  padding: 0;
-  gap: 0;
-  background: none;
-}
-:root[data-skin='endfield-blue'] .operations .switcher button,
-:root[data-skin='endfield-blue'] .lighting .levels button,
-:root[data-skin='endfield-blue'] .operations .grouping button {
-  border-radius: 0;
-  padding: 6px 11px;
-  min-height: 32px;
-  border: 1px solid #c6cdd2;
-  box-shadow: none;
-}
-:root[data-skin='endfield-blue'] :is(.switcher, .levels, .grouping) button + button {
-  margin-left: -1px;
-}
-:root[data-skin='endfield-blue'] :is(.switcher, .levels, .grouping) button:not([aria-pressed='true']) {
-  background: #f6f7f8;
-  color: #48525a;
-}
-:root[data-skin='endfield-blue'] :is(.switcher, .levels, .grouping) button[aria-pressed='true'] {
-  background: var(--primary);
-  color: white;
-  border-color: var(--primary);
-  position: relative;
-  z-index: 1;
-}
-:root[data-skin='endfield-blue'] .operations .tabs button[aria-pressed='true'] {
-  background: #1b2127;
-  border-color: #1b2127;
-  box-shadow: inset 0 -3px var(--signal);
-}
-:root[data-skin='endfield-blue'] .operations .dates input {
-  padding: 5px 8px;
-}
-:root[data-skin='endfield-blue'] .content .book-grid .book,
-:root[data-skin='endfield-blue'] .content .seat-grid .resource {
-  padding: 10px 12px;
-  gap: 7px;
-}
-:root[data-skin='endfield-blue'] .content .book-info {
-  gap: 6px;
-}
-:root[data-skin='endfield-blue'] .content :is(.resource-buttons, .book-actions) {
-  padding-top: 6px;
-}
-:root[data-skin='endfield-blue'] .list-row {
-  padding-block: 8px;
-}
-:root[data-skin='endfield-blue'] .lighting .between {
-  padding-block: 9px;
-}
-:root[data-skin='endfield-blue'] .content:not(.operations) > .panel + .panel {
-  margin-top: -11px;
-}
-:root[data-skin='endfield-blue'] .content.operations > .panel + .panel {
-  margin-top: 0;
-}
-:root[data-skin='endfield-blue'] :is(.floor-list, .zoom-buttons) {
-  gap: 0;
-  padding: 0;
-}
-:root[data-skin='endfield-blue'] :is(.floor-list, .zoom-buttons) button {
-  border-bottom: 1px solid #414952;
-  border-radius: 0;
-  min-width: 37px;
-}
-:root[data-skin='endfield-blue'] .map-toolbar {
-  padding: 8px 12px;
-}
-:root[data-skin='endfield-blue'] .skin-grid {
-  gap: 1px;
-}
-:root[data-skin='endfield-blue'] .skin-grid button {
-  border-radius: 0;
-}
-:root[data-skin='endfield-blue'] .skin-grid button + button {
-  margin-left: -1px;
-}
-@media (max-width: 700px) {
-  :root[data-skin='endfield-blue'] .page .content {
-    padding: 9px 9px 24px;
-  }
-  :root[data-skin='endfield-blue'] .operations > .section-head {
-    padding: 7px 8px;
-  }
-  :root[data-skin='endfield-blue'] .operations .switcher button {
-    padding: 5px 7px;
-    font-size: 12px;
-  }
-  :root[data-skin='endfield-blue'] .operations .panel.filters {
-    padding: 7px 8px;
+  & label {
+    color: #383838;
     gap: 6px;
   }
-  :root[data-skin='endfield-blue'] .operations .kpis .kpi {
-    padding: 9px 8px;
+  & ::selection {
+    background: #abd8ff;
+    color: #121212;
   }
-  :root[data-skin='endfield-blue'] .operations .pairs > .panel {
-    padding: 10px;
+  & .lucide {
+    stroke-width: 1.85;
   }
-  :root[data-skin='endfield-blue'] .operations .dates input {
-    padding-inline: 5px;
+  & :where(a, button, [tabindex]):focus-visible {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: 2px;
   }
-  :root[data-skin='endfield-blue'] .operations .tools {
-    gap: 10px;
+  & .rail a:focus-visible {
+    outline-offset: -3px;
   }
-  :root[data-skin='endfield-blue'] .operations .asof {
-    margin-right: 0;
+}
+
+/* Keep the motion opt-out last, including PrimeVue's animated overlays. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-skin='endfield-blue'] {
+    --ef-fast: 0s;
+    --ef-base: 0s;
+    & *,
+    & *::before,
+    & *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
   }
-  :root[data-skin='endfield-blue'] .content .panel {
-    padding-inline: 10px;
-  }
-  :root[data-skin='endfield-blue'] .top .account {
-    gap: 2px;
+}
+@media (forced-colors: active) {
+  :root[data-skin='endfield-blue']
+    :is(
+      [aria-pressed='true'],
+      [aria-selected='true'],
+      [aria-current],
+      .tabs .active,
+      .p-select-option-selected
+    ) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

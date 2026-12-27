@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, defineAsyncComponent, watch } from 'vue'
 import RequestState from '../components/RequestState.vue'
 import CatalogueSearch from './CatalogueSearch.vue'
@@ -128,7 +129,7 @@ function done() {
   <div class="content paged catalogue">
     <div class="section-head">
       <div>
-        <h1>{{ admin ? '馆藏管理' : '图书检索' }}</h1>
+        <PageTitle section="Catalogue">{{ admin ? '馆藏管理' : '图书检索' }}</PageTitle>
         <p>
           {{
             admin

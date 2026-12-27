@@ -346,9 +346,72 @@ try {
   await button('确认借阅').click()
   await loan
   assert.equal(borrowed, 1)
+
+  // Appearance is browser-local. Exercise the actual portal, responsive controls
+  // and navigation without changing the library or depending on screenshot timing.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(root + '/admin/tasks')
+  const setStyle = async (label) => {
+    await button('界面设置').click()
+    await button(label).click()
+    await page.keyboard.press('Escape')
+    await page.locator('.appearance-dialog').waitFor({ state: 'hidden' })
+  }
+  const fits = (selector) => page.locator(selector).evaluate((e) => e.scrollWidth <= e.clientWidth + 1)
+  const edges = () =>
+    page.locator('.content').evaluate((e) => {
+      const r = e.getBoundingClientRect()
+      return [r.left, r.right, getComputedStyle(e).paddingInline]
+    })
+  await setStyle('终末地 · 蓝')
+  await page.locator('.rail nav[data-ink]').waitFor()
+  await button('收起侧栏').click()
+  assert.ok(await page.locator('.rail').evaluate((e) => e.offsetWidth <= 72))
+  await button('展开侧栏').click()
+  const taskWidth = await edges()
+  await page.setViewportSize({ width: 320, height: 740 })
+  assert.equal(await page.locator('.jobs .tabs button').count(), 6)
+  assert.ok(await fits('.jobs .tabs'))
+  await page.goto(root + '/admin/map?floor=F06')
+  await page.locator('.floor-list[data-ink]').waitFor()
+  assert.ok(await fits('.floor-list'))
+  assert.equal(await page.locator('.floor-list [aria-current]').innerText(), 'F06')
+  await page.setViewportSize({ width: 1440, height: 850 })
+  await page.goto(root + '/admin/stats')
+  assert.deepEqual(await edges(), taskWidth)
+  await page.goto(root + '/student/books')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.locator('.advanced-btn').click()
+  assert.ok(await fits('.search-panel'))
+  assert.ok(await fits('.page'))
+  assert.ok(await page.locator('.advanced-btn').evaluate((e) => e.offsetHeight < 60))
+  await page.goto(root + '/student/study')
+  const date = page.getByRole('combobox', { name: '预约日期', exact: true })
+  await date.click()
+  const popup = page.locator('.p-select-overlay')
+  await popup.waitFor()
+  assert.deepEqual(
+    await popup.evaluate((e) => [
+      getComputedStyle(e).borderRadius,
+      getComputedStyle(e, '::before').backgroundColor,
+      e.getAnimations().length,
+    ]),
+    ['0px', 'rgb(0, 97, 213)', 0],
+  )
+  const initialDay = await date.innerText()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await popup.waitFor({ state: 'hidden' })
+  assert.notEqual(await date.innerText(), initialDay)
+  await setStyle('LibSpace 默认')
+  assert.equal(await page.locator('html').getAttribute('data-skin'), null)
+  assert.equal(await page.locator('[data-ink]').count(), 0)
+  await page.reload()
+  await page.locator('.study').waitFor()
+  assert.equal(await page.locator('html').getAttribute('data-skin'), null)
   assert.deepEqual(writes, [])
   assert.deepEqual(errors, [])
-  console.log('异步加载、失败重试、乱序筛选、统计下钻、任务返回、预约草稿和借阅确认检查通过')
+  console.log('异步加载、失败重试、乱序筛选、统计下钻、任务返回、预约草稿、借阅确认与主题适配检查通过')
 } finally {
   await browser.close()
 }

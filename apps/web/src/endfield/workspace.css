@@ -1,0 +1,662 @@
+:root[data-skin='endfield-blue'] {
+  /* The white workspace, light grey content and white fields form three flat planes.
+    Only floating elements cast a shadow. */
+  & :is(.panel, .p-dialog, .p-drawer) {
+    --ef-field: var(--ef-paper);
+  }
+  & .panel .icon-box {
+    background: var(--ef-paper);
+  }
+  & .panel :is(.metric, small, .muted) {
+    font-variant-numeric: tabular-nums;
+  }
+  & .panel > h2,
+  & .panel > .between > h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  & .panel > h2::before,
+  & .panel > .between > h2::before {
+    content: '';
+    width: 4px;
+    height: 1em;
+    background: var(--ink);
+    flex-shrink: 0;
+  }
+  & .panel > .between > h2:has(small) {
+    display: block;
+    border-left: 4px solid var(--ink);
+    padding-left: 9px;
+  }
+  & .panel > .between > h2:has(small)::before {
+    display: none;
+  }
+  & .note {
+    border: none;
+    border-radius: 0;
+    background: #edf5ff;
+    color: #21496e;
+    line-height: 1.6;
+    border-left: 3px solid var(--primary);
+  }
+  & .note.warn {
+    background: #fff4dc;
+    color: #834000;
+    border-left-color: #cb7100;
+  }
+  & .note.danger {
+    background: #ffecea;
+    color: #9d211e;
+    border-left-color: #ba3024;
+  }
+  & .empty,
+  & .empty-period {
+    border: none;
+    background: var(--ef-card);
+    border-radius: 0;
+    color: var(--ef-dim);
+    font-size: 14px;
+  }
+  & .empty svg:not(.p-button svg),
+  & .empty-period > svg {
+    width: 46px;
+    height: 46px;
+    padding: 10px;
+    stroke-width: 1.5;
+    color: var(--ef-dim);
+    --tick: linear-gradient(var(--ef-rule), var(--ef-rule));
+    background:
+      var(--tick) left top/9px 2px,
+      var(--tick) left top/2px 9px,
+      var(--tick) right top/9px 2px,
+      var(--tick) right top/2px 9px,
+      var(--tick) left bottom/9px 2px,
+      var(--tick) left bottom/2px 9px,
+      var(--tick) right bottom/9px 2px,
+      var(--tick) right bottom/2px 9px;
+    background-repeat: no-repeat;
+  }
+  & .request-state {
+    font-size: 13px;
+    flex-wrap: wrap;
+  }
+  & .request-state .reading {
+    color: var(--ink);
+  }
+  & .supplies > .note.warn {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+  & .supplies > .note.warn svg {
+    margin-top: 2px;
+  }
+  & .workload b {
+    color: var(--ef-focus);
+  }
+  & .jobs .task-card.running,
+  & .resource.preferred {
+    box-shadow: inset 4px 0 var(--primary);
+  }
+  & :is(.task-grid, .seat-grid, .book-grid:not(.book-list)) > .panel {
+    padding: 16px;
+    gap: 12px;
+  }
+  & .catalogue .book-grid > .panel.book {
+    padding-bottom: 10px;
+  }
+  & :is(.book-list, .seat-list, .history-list) {
+    background: var(--ef-card);
+    border: none;
+    border-radius: 0;
+  }
+  & :is(.book-list, .seat-list) > .panel {
+    padding: 12px 16px;
+    gap: 10px;
+  }
+  & :is(.book-list, .seat-list) > .panel + .panel {
+    border-top: 1px solid var(--line);
+  }
+  & :is(.book-grid, .seat-grid, .task-grid) > .panel {
+    transition:
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+  }
+  & .book-actions,
+  & .task-loc {
+    border-color: var(--line);
+  }
+  & .book-grid .cover {
+    box-shadow: 0 2px 4px #19191920;
+    border-radius: 1px;
+  }
+  & .catalogue .facets .advanced-btn {
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  & .advanced-btn svg {
+    transition: rotate var(--ef-fast) var(--ef-snap);
+  }
+  & .catalogue .advanced-btn[aria-expanded='true'] {
+    background: var(--ef-tint);
+    color: var(--ef-focus);
+  }
+  & .catalogue .advanced {
+    background: none;
+    border-radius: 0;
+    animation: ef-shift var(--ef-fast) ease-out;
+    --ef-from-y: -5px;
+  }
+  & .catalogue .reset svg {
+    transition: rotate var(--ef-base) ease-out;
+  }
+  & .catalogue .reset:hover svg {
+    rotate: -60deg;
+  }
+  & .catalogue .merge {
+    color: var(--ef-control);
+  }
+  & .catalogue .filter-title svg {
+    color: var(--ink);
+  }
+  & .catalogue .states button:not([aria-pressed='true']) {
+    border-color: #bcbcbc;
+  }
+  & .book .status,
+  & .history-list .state span {
+    border-radius: 2px;
+  }
+  & :is(.book .stock, .book-stats) {
+    background: var(--ef-paper);
+    color: var(--muted);
+    border-radius: 0;
+  }
+  & .book .stock b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & .book .stock span + span {
+    border-color: var(--line);
+  }
+  & .book .metadata > :is(span, small),
+  & .book-actions .location,
+  & .catalogue .summary {
+    color: var(--muted);
+  }
+  & .catalogue .summary b {
+    color: var(--ink);
+  }
+  & .history-list table {
+    color: var(--ink);
+  }
+  & .history-list .report {
+    color: var(--ef-dim);
+  }
+  & .history-list .human {
+    color: var(--primary);
+  }
+  & .history-list tr {
+    transition:
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+  }
+  & .history-list tr:focus-within {
+    background: var(--ef-tint);
+    box-shadow: inset 3px 0 var(--primary);
+  }
+  & :is(.history-list .entry, .operations .line, .place-row) svg:last-child {
+    transition: translate var(--ef-fast) ease-out;
+  }
+  & :is(.history-list .entry, .operations .line, .place-row):hover svg:last-child {
+    translate: 2px;
+  }
+  &
+    :is(.personal-metrics, .record-stats, .book-stats, .attendance, .history-list, .students)
+    :is(.metric, th, td) {
+    border-color: var(--line);
+  }
+  & :is(.attendance, .history-list, .students, .lighting, .operations) :is(thead th, .head, .headings) {
+    background: var(--ef-band);
+    border-radius: 0;
+    color: var(--ef-control);
+    font-weight: 600;
+  }
+  & .operations .panel.floor-usage {
+    gap: 0;
+  }
+  & .operations .usage-grid {
+    min-height: 40px;
+    transition: background-color var(--ef-fast);
+  }
+  & .operations .history-toggle {
+    transition: background-color var(--ef-fast);
+  }
+  & .operations .history-toggle svg {
+    transition: transform var(--ef-fast) ease-in-out;
+  }
+  & .operations :is(.history-toggle, a.usage-grid):hover {
+    background: var(--ef-band);
+  }
+  & .operations .chart-frame small {
+    background: var(--ef-card);
+  }
+  & .operation-dialog .context {
+    background: var(--ef-band);
+    color: var(--ef-control);
+    border-radius: 0;
+  }
+  & .operation-dialog article {
+    background: var(--ef-raised);
+    padding-inline: 6px;
+  }
+  & .operation-dialog article:hover {
+    background: var(--ef-inset);
+  }
+  & .operation-dialog .p-dialog-footer {
+    padding: 8px;
+  }
+  & .content .week-counts span {
+    border-radius: 0;
+    background: #c8e0f9;
+  }
+  & .content .week-counts i {
+    border-radius: 0;
+    background: var(--primary);
+    transition: height var(--ef-base) ease-out;
+  }
+  & .content button.fault {
+    background: var(--ef-paper);
+    border-radius: 0;
+  }
+  & .content button.fault:hover {
+    background: var(--ef-tint);
+  }
+  & .p-datatable {
+    --p-datatable-row-hover-background: var(--ef-inset);
+    --p-datatable-row-color: var(--ink);
+  }
+  & .p-datatable .p-datatable-thead > tr > th {
+    font-size: 13px;
+    padding-block: 9px;
+  }
+  &
+    .p-datatable
+    .p-datatable-thead
+    > tr
+    > th.p-datatable-sortable-column:is(:hover, .p-datatable-column-sorted) {
+    background: var(--ink);
+    color: white;
+  }
+  &
+    .p-datatable
+    .p-datatable-thead
+    > tr
+    > th:is(:hover, .p-datatable-column-sorted)
+    .p-datatable-sort-icon {
+    color: var(--ef-on-ink);
+  }
+  & .p-datatable .p-datatable-tbody > tr:hover {
+    background: var(--ef-inset);
+  }
+  & .p-datatable .p-datatable-tbody > tr > td {
+    padding-block: 10px;
+  }
+  & .lighting > .panel {
+    gap: 0;
+    padding: 0;
+  }
+  & .lighting .utility {
+    border-color: var(--line);
+  }
+  & .lighting .summary span {
+    color: var(--ef-control);
+  }
+  & .lighting .utility :is(.icon, .icon-box) {
+    border-radius: 2px;
+  }
+  & .p-paginator:has(.page-jump) {
+    border-radius: 0;
+    background: var(--ef-paper);
+    box-shadow: none;
+    border-top: 1px solid var(--line);
+    --p-paginator-nav-button-selected-background: var(--ink);
+    --p-paginator-nav-button-selected-color: white;
+    --p-paginator-nav-button-hover-background: var(--ef-band);
+    --p-paginator-nav-button-color: var(--ef-control);
+  }
+  & .page nav:has(.page-jump) .p-paginator {
+    box-shadow: 0 12px 0 var(--ef-paper);
+  }
+  & .page-jump {
+    color: var(--ef-dim);
+  }
+  & .page-jump input.p-inputtext {
+    padding: 4px;
+    min-height: 31px;
+  }
+  & .page-jump .p-button {
+    min-height: 31px;
+    padding: 4px 8px;
+  }
+  & .p-paginator .p-paginator-page-selected {
+    color: white;
+    background: var(--ink);
+    font-weight: 600;
+  }
+  & .p-paginator button:not(.p-button) {
+    border-radius: 50%;
+    transition:
+      color var(--ef-fast),
+      background-color var(--ef-fast);
+  }
+  & .daybar .strip,
+  & .schedule :is(.times button, .periods, .periods button, .conflicts span),
+  & .chosen-time {
+    border-radius: 2px;
+  }
+  & .schedule .periods {
+    position: relative;
+    isolation: isolate;
+    --ef-indicator: var(--ink);
+    --ef-indicator-radius: 2px;
+    background: var(--ef-band);
+    padding: 3px;
+  }
+  & .schedule .periods button {
+    background: none;
+    color: var(--ef-dim);
+    box-shadow: none;
+    transition: color var(--ef-fast);
+  }
+  & .schedule .periods button[aria-pressed='true'] {
+    background: none;
+    color: white;
+  }
+  & .schedule .periods:not([data-ink]) button[aria-pressed='true'] {
+    background: var(--ink);
+  }
+  & .schedule .times button {
+    transition:
+      background-color var(--ef-fast),
+      color var(--ef-fast);
+  }
+  & .schedule .times button.inside {
+    background: var(--ef-tint);
+    box-shadow: none;
+    color: #004494;
+  }
+  & .schedule :is(.periods, .times) button:enabled:hover {
+    outline-color: var(--ef-focus);
+  }
+  & .daybar .strip .selected,
+  & :is(.time-key, .legend-time) span:nth-child(2)::before,
+  & .schedule .times button[aria-pressed='true']:enabled {
+    background: var(--primary);
+  }
+  & .chosen-time {
+    background: var(--ef-tint);
+    color: var(--ink);
+    border-left: 3px solid var(--primary);
+  }
+  & .chosen-time small,
+  & .schedule .jump {
+    color: var(--ef-focus);
+  }
+  & .terminal {
+    background: var(--ef-paper);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  & .terminal :is(.authorize, .code-card) {
+    position: relative;
+    padding: clamp(20px, 4vw, 38px);
+    border: 0;
+  }
+  & .terminal :is(.authorize, .code-card)::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 45%;
+    height: 4px;
+    background: var(--primary);
+    animation: ef-wipe var(--ef-base) ease-out;
+    transform-origin: left;
+  }
+  & .terminal .digits {
+    font-family: var(--ef-tech);
+    font-stretch: 125%;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  & .terminal .bar {
+    border-radius: 0;
+    background: var(--line);
+  }
+  & .terminal .bar div {
+    background: var(--primary);
+    transition: width var(--ef-fast) linear;
+  }
+  & .terminal .code-card img {
+    background: white;
+  }
+
+  /* Editorial metrics use type and a vertical rule. Keep data colours reserved
+    for the graph, including human vs. simulated activity. */
+  & .operations .filters {
+    padding: 12px 16px;
+    gap: 12px 18px;
+  }
+  & .operations .asof {
+    color: var(--muted);
+  }
+  & .operations :is(.kpis, .summary) {
+    margin-block: 6px;
+    gap: 20px;
+  }
+  & .operations :is(.kpis, .summary) > .panel {
+    background: none;
+    padding: 0 12px;
+    gap: 5px;
+    border: 0;
+    border-left: 4px solid var(--ink);
+    box-shadow: none;
+    transition:
+      border-color var(--ef-fast),
+      background-color var(--ef-fast);
+  }
+  & .operations :is(.kpi, .summary .metric) strong {
+    font-size: clamp(28px, 2.6vw, 40px);
+    font-weight: 550;
+    letter-spacing: -0.035em;
+    line-height: 1.25;
+  }
+  & .operations .kpi strong small {
+    letter-spacing: 0;
+  }
+  & .operations .kpi .name {
+    color: var(--ink);
+    gap: 6px;
+  }
+  & .operations .kpi .name i {
+    height: auto;
+    width: auto;
+    color: var(--ef-dim);
+    margin-right: 0;
+    background: none;
+  }
+  & .operations .kpi .name > svg {
+    color: var(--ef-dim);
+    transition: translate var(--ef-fast);
+  }
+  &
+    .operations
+    :is(
+      .dot,
+      .distribution,
+      .columns i,
+      .line,
+      .category i,
+      .efficiency button,
+      .trend .legend span::before,
+      .hint
+    ) {
+    border-radius: 0;
+  }
+  & .operations .columns .human,
+  & .operations .trend .legend span:not(.sim)::before {
+    background: var(--primary);
+  }
+  & .operations .axis span {
+    background: var(--ef-card);
+  }
+  & .operations .axis div::after,
+  & .operations .efficiency {
+    border-color: var(--line);
+  }
+  & .operations .columns button.future {
+    background: var(--ef-hatch);
+  }
+  & .operations .columns button:is(:hover, :focus-visible),
+  & .operations .efficiency button:enabled:hover,
+  & .operations .line:enabled:hover {
+    background-color: var(--ef-band);
+  }
+  & .operations .hint {
+    background: var(--ink);
+    box-shadow: var(--ef-cast);
+  }
+  & .operations .hint small {
+    color: #ddd;
+  }
+  & .operations .efficiency button:first-child::after {
+    background: #92c3ef;
+    border-radius: 0;
+  }
+  & .operations .category > i {
+    background: var(--ef-band);
+  }
+  & .operations :is(summary, details p) {
+    color: var(--ef-control);
+  }
+  & .operations details[open] p {
+    --ef-from-y: -4px;
+    animation: ef-shift var(--ef-fast) ease-out;
+  }
+  @media (hover: hover) {
+    & .operations .kpis > .kpi:enabled:hover {
+      border-color: var(--primary);
+      background: var(--ef-card);
+    }
+    & .operations .kpi:enabled:hover .name > svg {
+      translate: 2px -2px;
+      color: var(--primary);
+    }
+    & :is(.book-grid, .seat-grid, .task-grid) > .panel:hover {
+      background: #ececec;
+    }
+    & :is(.book-grid, .seat-grid, .task-grid) > .panel:focus-within {
+      box-shadow: inset 3px 0 var(--primary);
+    }
+    & :is(.lighting .utility, .history-list tbody tr, .attendance tbody tr):hover {
+      background: #eaeaea;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .operations .plot .columns,
+    & .operations .distribution {
+      animation: ef-appear var(--ef-base) ease-out;
+    }
+    & .operations .kpis > .panel,
+    & :is(.book-grid, .seat-grid, .task-grid) > .panel:nth-child(-n + 6) {
+      --ef-from-y: 6px;
+      animation: ef-shift var(--ef-base) ease-out backwards;
+    }
+    & :is(.kpis, .book-grid, .seat-grid, .task-grid) > .panel:nth-child(2) {
+      animation-delay: 45ms;
+    }
+    & :is(.kpis, .book-grid, .seat-grid, .task-grid) > .panel:nth-child(3) {
+      animation-delay: 90ms;
+    }
+    & :is(.kpis, .book-grid, .seat-grid, .task-grid) > .panel:nth-child(n + 4) {
+      animation-delay: 135ms;
+    }
+  }
+  @media (max-width: 700px) {
+    & .operations header .actions {
+      display: contents;
+    }
+    & .operations .filters {
+      padding: 10px;
+      gap: 9px;
+    }
+    & .operations .switcher button {
+      padding-inline: 6px;
+    }
+    & .operations .tabs button[aria-pressed='true'] {
+      padding-inline: 6px 26px;
+    }
+    & .operations :is(.kpis, .summary) {
+      gap: 14px 10px;
+      margin: 0;
+    }
+    & .operations :is(.kpis, .summary) > .panel {
+      padding: 0 0 0 9px;
+      gap: 4px;
+      border-width: 3px;
+    }
+    & .operations :is(.kpi, .summary .metric) strong {
+      font-size: clamp(21px, 6.5vw, 30px);
+    }
+    & .operations .kpi .name i {
+      display: none;
+    }
+    & .jobs .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    & .jobs .tabs button:nth-child(4)::before {
+      display: none;
+    }
+    & :is(.jobs, .students, .records) .tabs button {
+      flex: 1;
+      min-width: 0;
+      padding-inline: 4px;
+    }
+    & :is(.jobs, .students, .records) .tabs button:is(.active, [aria-pressed='true']) {
+      box-shadow: inset 0 -3px var(--primary);
+    }
+    & :is(.jobs, .students, .records) .tabs button::after {
+      display: none;
+    }
+    & :is(.book-grid, .seat-grid, .task-grid) > .panel {
+      padding: 13px;
+      gap: 10px;
+    }
+    & .lighting .levels button {
+      padding-inline: 3px;
+      min-height: 36px;
+    }
+  }
+  @media (max-width: 380px) {
+    & .operations .section-head {
+      gap: 5px;
+    }
+    & .operations .tools .p-button {
+      padding-inline: 6px;
+    }
+    & .operations .tools a {
+      font-size: 12px;
+    }
+    & .operations .tools a svg {
+      display: none;
+    }
+    & .jobs .tabs button {
+      font-size: 12px;
+    }
+    & .terminal {
+      padding: 12px;
+    }
+  }
+}

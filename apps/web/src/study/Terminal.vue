@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="terminal">
+  <div class="content terminal">
     <section v-if="key" class="panel code-card">
       <div class="row center primary">
         <ScanLine />
@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   min-height: 100%;
-  padding: 20px;
+  padding-block: 20px;
   background: linear-gradient(135deg, #edf0ff, #f4f8fc 52%, #e1f6f3);
 }
 .authorize,

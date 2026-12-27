@@ -384,6 +384,9 @@ nav a,
   color: white;
   font-weight: 600;
 }
+.rail-label {
+  display: contents;
+}
 .rail-bottom {
   margin-top: auto;
   display: flex;
@@ -535,16 +538,18 @@ nav a,
 .mapPage {
   overflow: hidden;
 }
+.page:not(.mapPage) {
+  /* Reserve the same gutter before a request settles and when switching tabs. */
+  scrollbar-gutter: stable;
+}
 .content {
-  max-width: 1400px;
+  width: 100%;
+  max-width: 1600px;
   margin: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 26px clamp(20px, 3vw, 48px) 60px;
-}
-.content.narrow {
-  max-width: 980px;
+  padding: 24px clamp(20px, 2.4vw, 40px) 48px;
 }
 .section-head p {
   font-size: 0.94rem;
@@ -900,5 +905,33 @@ nav a,
   }
   .kiosk {
     font-size: 14px;
+  }
+}
+.login-box > .between:first-child .appearance {
+  align-self: flex-start;
+}
+@media (max-width: 375px) {
+  .top {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .top .account {
+    gap: 2px;
+    padding-left: 2px;
+  }
+  .top .brand {
+    gap: 4px;
+  }
+}
+@media (min-width: 861px) and (max-width: 1080px) {
+  .shell:not(.admin) .top {
+    gap: 7px;
+    padding-inline: 12px;
+  }
+  .top .horizontal a {
+    padding-inline: 7px;
+  }
+  .top .brand span {
+    display: none;
   }
 }

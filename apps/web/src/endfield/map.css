@@ -1,0 +1,417 @@
+:root[data-skin='endfield-blue'] {
+  /* Retain the renderer's semantic palette. Only style the controls around it. */
+  & .map-field:not(.thematic) {
+    background:
+      var(--ef-dots) center/20px 20px,
+      #f5f5f5;
+  }
+  & .map-toolbar {
+    padding-block: 10px;
+  }
+  & .map-toolbar .return-link {
+    background: var(--ef-inset);
+    border-radius: 4px;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & .return-link svg {
+    transition: translate var(--ef-fast);
+  }
+  & .return-link:hover svg {
+    translate: -3px;
+  }
+  & .layer-pick {
+    min-height: 40px;
+    border: none;
+    border-radius: 0;
+    color: var(--ink);
+    background: var(--ef-inset);
+    box-shadow: inset 0 -2px var(--ef-rule);
+    transition:
+      box-shadow var(--ef-fast),
+      background-color var(--ef-fast);
+    &.on,
+    &:hover,
+    &[aria-expanded='true'] {
+      background: var(--ef-band);
+      box-shadow: inset 0 -2px var(--ink);
+      color: var(--ink);
+    }
+    & b {
+      background: var(--primary);
+    }
+    & .fold {
+      display: none;
+    }
+    &::after {
+      content: '';
+      margin-left: 6px;
+      width: 10px;
+      height: 6px;
+      background: var(--ef-control);
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+      transition: rotate var(--ef-fast) var(--ef-snap);
+    }
+    &[aria-expanded='true']::after {
+      rotate: 180deg;
+    }
+  }
+  & .layer-panel {
+    top: calc(100% + 4px);
+    padding: 12px;
+  }
+  & .layer-panel header {
+    margin: 0 0 8px 6px;
+  }
+  & .layer-panel header button {
+    height: 34px;
+    width: 34px;
+    justify-content: center;
+    color: var(--ink);
+    border-radius: 50%;
+    transition:
+      rotate var(--ef-fast),
+      background-color var(--ef-fast);
+  }
+  & .layer-panel header button:hover {
+    rotate: 90deg;
+    background: var(--ef-band);
+  }
+  & .lens-grid {
+    gap: 6px;
+  }
+  & .lens-grid button {
+    border: 0;
+    background: #eee;
+    border-radius: 4px;
+    min-height: 44px;
+    color: var(--ink);
+    padding: 10px;
+    gap: 7px;
+    transition:
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+    &:hover {
+      background: var(--line);
+    }
+    &:first-child,
+    &:last-child:nth-child(even) {
+      grid-column: 1/-1;
+    }
+    &:first-child {
+      --tone: var(--primary) !important;
+    }
+    &[aria-pressed='true'] {
+      color: var(--ink);
+      background: color-mix(in srgb, var(--tone) 13%, white);
+      box-shadow: inset 3px 0 var(--tone);
+    }
+    & .check {
+      color: var(--tone);
+      animation: ef-check var(--ef-fast) ease-out;
+    }
+  }
+  & .map-layout :is(.floor-list, .zoom-buttons, .legend, .floor-title) {
+    background: var(--ef-raised);
+    box-shadow: var(--ef-cast);
+    border: none;
+    color: var(--ink);
+    border-radius: 0;
+  }
+  & .map-layout .floor-title {
+    padding: 0 12px 0 0;
+    gap: 10px;
+  }
+  & .floor-title > span {
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    background: var(--ink);
+    color: white;
+    border: 0;
+    box-shadow: inset 0 -3px var(--ef-on-ink);
+    border-radius: 0;
+    padding: 14px 12px;
+    font-stretch: 122%;
+    font-weight: 600;
+  }
+  & .floor-title h2 {
+    font-size: 16px;
+  }
+  & .floor-title small {
+    font-size: 12px;
+  }
+  & .map-layout .floor-list {
+    padding: 4px;
+    gap: 2px;
+    --ef-indicator: var(--ink);
+    --ef-indicator-radius: 4px;
+  }
+  & .map-layout :is(.zoom-buttons, .floor-list) button {
+    background: none;
+    color: var(--ef-control);
+    border-radius: 4px;
+    transition:
+      background-color var(--ef-fast),
+      color var(--ef-fast);
+    &:hover {
+      background: var(--ef-band);
+      color: var(--ink);
+    }
+    &:active {
+      background: var(--line);
+    }
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+  & .map-layout .floor-list button.active {
+    background: none;
+    color: white;
+    font-weight: 650;
+  }
+  & .map-layout .floor-list:not([data-ink]) button.active {
+    background: var(--ink);
+  }
+  & .map-layout .zoom-buttons {
+    border-radius: 32px;
+    gap: 4px;
+    padding: 5px;
+    background: var(--ef-band);
+  }
+  & .map-layout .zoom-buttons button {
+    color: var(--ink);
+    background: white;
+    border-radius: 50%;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  & .map-layout .zoom-buttons button:is(:hover, :focus-visible) {
+    background: var(--ink);
+    color: var(--ef-on-ink);
+  }
+  & .map-layout .zoom-buttons small {
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  & .map-layout .legend {
+    gap: 8px 14px;
+  }
+  & .map-layout .legend i:not(.ring) {
+    border-radius: 1px;
+  }
+  & .map-layout .map-tip {
+    background: #191919f5;
+    box-shadow: var(--ef-cast);
+    border-radius: 0;
+    border-left: 3px solid var(--ef-on-ink);
+  }
+  & .map-tip small {
+    color: #ddd;
+  }
+  & .inspector {
+    gap: 14px;
+    scrollbar-color: var(--ef-rule) transparent;
+  }
+  & .inspector :is(.zone-books, .zone-utilities, .map-numbers, .restriction-details) {
+    background: var(--ef-card);
+    border: none;
+    border-radius: 0;
+  }
+  & .inspector :is(.zone-utilities .between, .map-numbers .metric + .metric) {
+    border-color: var(--line);
+  }
+  & .inspector .place-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.38em;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    &::before,
+    &::after {
+      content: '';
+      border-block: 2px solid currentColor;
+      color: #888;
+      width: 0.22em;
+      height: 1.05em;
+      align-self: center;
+      flex: none;
+      animation: ef-appear var(--ef-base) ease-out both;
+    }
+    &::before {
+      border-left: 2px solid currentColor;
+    }
+    &::after {
+      border-right: 2px solid currentColor;
+    }
+    & > span {
+      animation: ef-appear var(--ef-base) 100ms ease-out backwards;
+    }
+  }
+  & .inspector .metric strong {
+    font-weight: 550;
+  }
+  & .inspector :is(.place-row, .quick-place, .zone-num, .lift-line span) {
+    border-radius: 2px;
+  }
+  & .inspector :is(.place-row, .quick-place) {
+    color: var(--ink);
+    transition: background-color var(--ef-fast);
+  }
+  & .inspector :is(.place-row, .quick-place):hover {
+    background: var(--ef-inset);
+  }
+  & .shelf-elevation {
+    padding: 0;
+    gap: 3px;
+    background: none;
+    border-radius: 0;
+  }
+  & .shelf-elevation button {
+    border: 0;
+    border-radius: 0;
+    color: var(--ef-control);
+    background: var(--ef-card);
+    padding: 8px 9px;
+    transition:
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+  }
+  & .shelf-elevation button:hover {
+    background: var(--ef-band);
+  }
+  & .shelf-elevation button.active {
+    background: var(--ef-tint);
+    box-shadow: inset 3px 0 var(--primary);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & .books-spines i {
+    background: #ddd;
+    border-radius: 0;
+  }
+  & .books-spines i.reserved {
+    background: #9bbde1;
+  }
+  & .books-spines i.stocked {
+    background: #136bc6;
+  }
+  & .books-spines i.stocked:nth-child(3n) {
+    background: #09857b;
+  }
+  @media (min-width: 821px) {
+    & .inspector {
+      padding: 18px 16px 28px;
+    }
+    & .map-layout .floor-list button {
+      min-width: 39px;
+      height: 37px;
+    }
+  }
+  @media (max-width: 820px) {
+    & .map-toolbar {
+      padding: 8px;
+      gap: 6px;
+    }
+    & .map-toolbar .p-button {
+      padding: 6px 7px;
+      min-height: 40px;
+    }
+    & .map-toolbar .return-link {
+      padding-inline: 5px;
+      gap: 4px;
+    }
+    & .map-layout .floor-list {
+      top: 47px;
+      left: 8px;
+      right: 8px;
+      padding: 3px;
+    }
+    & .map-layout .floor-title {
+      gap: 6px;
+      padding-right: 7px;
+      top: 6px;
+    }
+    & .floor-title h2 {
+      font-size: 13px;
+    }
+    & .floor-title > span {
+      font-size: 13px;
+      padding: 6px;
+      min-height: 34px;
+    }
+    & .map-layout .zoom-buttons {
+      padding: 3px;
+      gap: 2px;
+    }
+    & .map-layout .zoom-buttons button {
+      width: 30px;
+      height: 30px;
+    }
+    & .map-layout .legend {
+      padding: 6px 9px;
+      gap: 5px 9px;
+    }
+    & .map-layout .inspector {
+      gap: 12px;
+      padding-inline: 12px;
+    }
+    & .map-layout .inspector.expanded {
+      border-radius: 0;
+      box-shadow: 0 -4px 16px #0001;
+    }
+    & .inspector:not(.dragging) {
+      transition: height var(--ef-fast) ease-out;
+    }
+    & .inspector .sheet-grip i {
+      width: 32px;
+      background: var(--ef-rule);
+      border-radius: 0;
+    }
+    & .map-layout .layer-panel {
+      right: -46px;
+    }
+  }
+  @media (max-width: 440px) {
+    & .layer-pick::after {
+      display: none;
+    }
+    & .layer-pick {
+      min-width: 40px;
+      justify-content: center;
+    }
+    & .map-layout .zoom-buttons button {
+      width: 28px;
+      height: 28px;
+    }
+    & .map-layout .zoom-buttons small {
+      min-width: 34px;
+      font-size: 10px;
+    }
+    & .map-layout .legend {
+      font-size: 11px;
+      gap: 4px 7px;
+    }
+  }
+  @media (max-width: 360px) {
+    & .map-layout .floor-title:not(:has(.current-condition)) {
+      padding: 0;
+      gap: 0;
+    }
+    & .floor-title h2 {
+      display: none;
+    }
+    & .map-layout .layer-panel {
+      padding-inline: 9px;
+    }
+    & .lens-grid button {
+      font-size: 12px;
+      padding-inline: 8px;
+    }
+    & .map-toolbar .lookup input {
+      font-size: 13px;
+    }
+  }
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import RequestState from '../components/RequestState.vue'
@@ -64,7 +65,7 @@ async function correct() {
   <div class="content paged students">
     <div class="section-head">
       <div>
-        <h1>预约管理</h1>
+        <PageTitle section="Reservations">预约管理</PageTitle>
         <p>
           查看<span v-if="students[0]">最近 {{ students[0].period }} 天的</span
           >签到情况，处理系统异常造成的未到记录。

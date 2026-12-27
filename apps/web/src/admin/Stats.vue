@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
+import { vIndicator } from '../endfield/indicator'
 import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { RefreshCw, Activity, ChartNoAxesCombined, Radio, CalendarDays } from 'lucide-vue-next'
@@ -140,7 +142,7 @@ watch(
   <div class="content operations">
     <header class="section-head">
       <div class="actions">
-        <h1>运营统计</h1>
+        <PageTitle section="Analytics">运营统计</PageTitle>
         <div class="switcher tabs" role="group" aria-label="统计视角">
           <button :aria-pressed="!snapshot" @click="snapshot = false">
             <ChartNoAxesCombined />期间分析
@@ -175,7 +177,7 @@ watch(
     />
     <template v-else>
       <section class="panel filters" aria-label="期间筛选">
-        <div class="switcher presets" role="group" aria-label="统计范围">
+        <div v-indicator class="switcher presets" role="group" aria-label="统计范围">
           <button
             v-for="n in [1, 7, 30]"
             :key="n"
@@ -202,7 +204,7 @@ watch(
             min="1970-01-02"
           />
         </div>
-        <div class="switcher sources" role="group" aria-label="业务来源">
+        <div v-indicator class="switcher sources" role="group" aria-label="业务来源">
           <button v-for="id in origins" :key="id" :aria-pressed="source === id" @click="source = id">
             {{ sourceNames[id] }}
           </button>

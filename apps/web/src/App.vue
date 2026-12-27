@@ -10,11 +10,14 @@ import {
   ArrowRight,
   ChevronRight,
   Building2,
+  PanelLeftClose,
   ArrowLeft,
   Monitor,
 } from 'lucide-vue-next'
 import Toast from 'primevue/toast'
 import AppearanceDialog from './components/AppearanceDialog.vue'
+import { skin } from './appearance'
+import { vIndicator } from './endfield/indicator'
 import RequestState from './components/RequestState.vue'
 import Drawer from 'primevue/drawer'
 import { useApp, roles, formatTime } from './store'
@@ -24,6 +27,7 @@ const a = useApp(),
 const id = ref(''),
   pass = ref(''),
   settings = ref(false),
+  compactRail = ref(false),
   news = ref(false),
   menu = ref(false),
   clock = ref<number>()
@@ -78,6 +82,10 @@ onBeforeUnmount(() => {
   <Toast position="top-center" />
   <AppearanceDialog v-model="settings" />
   <main v-if="!a.logged" class="login">
+    <div v-if="skin === 'endfield-blue'" class="ef-atlas" aria-hidden="true">
+      <div class="ef-plate"><img src="/library-plate.svg" alt="" /></div>
+      <div class="ef-imprint"><b>LIBSPACE</b><span>智阅空间</span></div>
+    </div>
     <form class="login-box" @submit.prevent="a.login(id.trim(), pass)">
       <div class="between">
         <div class="brand"><img src="/logo.svg" alt="" />LibSpace <span>智阅空间</span></div>
@@ -119,20 +127,40 @@ onBeforeUnmount(() => {
     </form>
   </main>
   <div v-else class="shell" :class="a.role">
-    <aside v-if="a.role === 'admin'" class="rail">
+    <aside
+      v-if="a.role === 'admin'"
+      class="rail"
+      :class="{ compact: compactRail && skin === 'endfield-blue' }"
+    >
       <div class="brand"><img src="/logo.svg" alt="" />LibSpace</div>
       <small>智阅空间 · 运营中心</small>
-      <nav>
+      <nav v-indicator id="admin-pages">
         <template v-for="(p, i) in nav" :key="p"
           ><small v-if="[0, 3, 7].includes(i)">{{
             i === 0 ? '全馆概览' : i === 3 ? '服务与后勤' : '运营与分析'
           }}</small>
-          <RouterLink :to="a.link(p)"
-            ><component :is="pages[p].icon" />{{ label(a.role, p) }}</RouterLink
+          <RouterLink
+            :to="a.link(p)"
+            :aria-label="label(a.role, p)"
+            :title="compactRail && skin === 'endfield-blue' ? label(a.role, p) : undefined"
+            ><component :is="pages[p].icon" /><span>{{ label(a.role, p) }}</span></RouterLink
           >
         </template>
       </nav>
-      <div class="rail-bottom"><Building2 /> 智阅空间 · 1.0</div>
+      <div class="rail-bottom">
+        <span class="rail-label"><Building2 /> 智阅空间 · 1.0</span>
+        <button
+          v-if="skin === 'endfield-blue'"
+          class="plain"
+          aria-controls="admin-pages"
+          :aria-expanded="!compactRail"
+          :title="compactRail ? '展开侧栏' : '收起侧栏'"
+          :aria-label="compactRail ? '展开侧栏' : '收起侧栏'"
+          @click="compactRail = !compactRail"
+        >
+          <PanelLeftClose />
+        </button>
+      </div>
     </aside>
     <div class="main">
       <header class="top">
@@ -150,7 +178,7 @@ onBeforeUnmount(() => {
         <div v-else class="row crumb">
           <span>运营中心</span><ChevronRight /><b v-if="a.page">{{ label(a.role, a.page) }}</b>
         </div>
-        <nav v-if="a.role !== 'admin'" class="horizontal">
+        <nav v-if="a.role !== 'admin'" v-indicator class="horizontal">
           <RouterLink v-for="p in nav" :key="p" :to="a.link(p)"
             ><component :is="pages[p].icon" />{{ label(a.role, p) }}</RouterLink
           >
@@ -201,7 +229,7 @@ onBeforeUnmount(() => {
         "
         ><ShieldAlert />模拟应急 · {{ emergency.text }}<ChevronRight
       /></RouterLink>
-      <div class="page" :class="{ mapPage: map }">
+      <div class="page" :class="{ mapPage: map }" :data-page="a.page">
         <RequestState
           v-if="!a.pageReady"
           :label="map ? '楼层与实时状态' : a.page === 'study' ? '预约时段' : '服务状态'"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vIndicator } from '../endfield/indicator'
 import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '../components/useQuery'
@@ -639,7 +640,7 @@ async function closePlace() {
             }}</small>
           </div>
         </div>
-        <div class="floor-list">
+        <div v-indicator class="floor-list" role="group" aria-label="选择楼层">
           <button
             v-for="f in allowed"
             :key="f.id"
@@ -752,7 +753,9 @@ async function closePlace() {
           ><button class="plain" title="关闭详情" @click="switchFloor(floor.id)"><X /></button>
         </div>
         <div class="stack gap6">
-          <h2>{{ selected.name }}</h2>
+          <h2 :key="selected.id" class="place-title">
+            <span>{{ selected.name }}</span>
+          </h2>
           <small
             >{{ selected.id }} · {{ wingName }} ·
             {{ zone && zone !== selected ? zone.name : floor.name }}</small

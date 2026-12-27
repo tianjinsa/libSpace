@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, watch, nextTick, type Ref } from 'vue'
 import { useQuery } from '../components/useQuery'
 import RequestState from '../components/RequestState.vue'
@@ -343,7 +344,7 @@ async function confirm() {
   <div v-if="!quick" class="content paged study">
     <div class="section-head">
       <div>
-        <h1>{{ isStudent ? '自习预约' : '自习资源' }}</h1>
+        <PageTitle section="Study spaces">{{ isStudent ? '自习预约' : '自习资源' }}</PageTitle>
         <p>
           {{
             isStudent

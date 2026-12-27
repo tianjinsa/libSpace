@@ -51,7 +51,6 @@ function select(e: Event) {
 /* Both standalone lists and DataTable use the same PrimeVue paginator.
    Keep its bottom inset equal to the padding at the end of the scroll area. */
 .page:has(.paged) {
-  scrollbar-gutter: stable;
   scroll-padding-bottom: 74px;
 }
 .content.paged {

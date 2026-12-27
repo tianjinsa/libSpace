@@ -4,6 +4,7 @@ import { bookingStep, day, minute, conflict } from '../store'
 import type { Slot, Booking } from '../store'
 import { clockText, rangeLabel, quarters } from './timing'
 import DayBar from './DayBar.vue'
+import { vIndicator } from '../endfield/indicator'
 const start = defineModel<number>({ required: true })
 const props = defineProps<{
   date: number
@@ -88,7 +89,7 @@ const next = computed(() => times.value.find((i) => i.t > start.value && !i.reas
         }}{{ rangeLabel(s.starts, s.ends) }}</span
       >
     </div>
-    <div class="periods">
+    <div v-indicator class="periods">
       <button
         v-for="(b, i) in bands"
         :key="b.name"

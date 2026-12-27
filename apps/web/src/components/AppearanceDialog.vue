@@ -4,7 +4,7 @@ import { skin, changeSkin } from '../appearance'
 const opened = defineModel<boolean>({ required: true })
 const choices = [
   { id: 'classic', title: 'LibSpace 默认', detail: '靛蓝 · 柔和圆角' },
-  { id: 'endfield-blue', title: '终末地 · 蓝', detail: '信号蓝 · 紧凑直角' },
+  { id: 'endfield-blue', title: '终末地 · 蓝', detail: '信号蓝 · 工业风' },
 ] as const
 </script>
 <template>
@@ -61,9 +61,9 @@ const choices = [
 }
 .skin-grid .endfield-blue {
   --accent: #0869ea;
-  --edge: 0px;
-  --paper: #e6e8e9;
-  --dark: #1b1e21;
+  --edge: 2px;
+  --paper: #fff;
+  --dark: #191919;
 }
 .skin-grid button:hover,
 .skin-grid button[aria-pressed='true'] {
@@ -123,16 +123,32 @@ const choices = [
     white;
 }
 .endfield-blue .mini-page {
-  gap: 1px;
-  padding: 4%;
-  background: #c7cdd2;
-  border-color: var(--dark);
+  padding: 6% 8%;
+  gap: 7%;
+  border-color: #fafafa;
+  background: #fff;
+}
+.endfield-blue .mini-nav {
+  background: white;
+  border-right: 1px solid #ddd;
+}
+.endfield-blue .mini-nav i {
+  background: #bbb;
+}
+.endfield-blue .mini-page i:last-child {
+  background-color: #f2f2f2;
+}
+.endfield-blue .mini-page b {
+  border-left: 0;
+  background: linear-gradient(90deg, #a4a4a4 28%, transparent 28% 36%, #191919 36%);
 }
 .endfield-blue .mini-page i:not(:last-child) {
-  border-left: 2px solid var(--accent);
+  border-left: 2px solid #191919;
+  background: linear-gradient(90deg, #191919 42%, transparent 42%) 65% 50% / 70% 40% no-repeat;
 }
 .endfield-blue .mini-nav i:nth-child(2) {
-  clip-path: polygon(0 0, 100% 0, 88% 100%, 0 100%);
+  background: #e6e6e6;
+  border-left: 3px solid var(--accent);
 }
 .skin-name,
 .scope {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { computed, ref } from 'vue'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
@@ -34,10 +35,10 @@ const hasItems = computed(
 )
 </script>
 <template>
-  <section class="content narrow">
+  <section class="content records">
     <div class="section-head">
       <div>
-        <h1>个人记录</h1>
+        <PageTitle section="My records">个人记录</PageTitle>
         <p>{{ a.user?.name }} · 在这里管理预约、借阅和服务申请</p>
       </div>
       <Button @click="router.push(a.link('study'))"><CalendarCheck />预约自习</Button>

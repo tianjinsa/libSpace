@@ -1,0 +1,646 @@
+:root[data-skin='endfield-blue'] {
+  /* Sunken fields share a 2px baseline. The focus rule wipes across it, not over the label. */
+  &
+    :is(
+      .p-inputtext:not(.p-select-label),
+      .p-textarea,
+      .p-select,
+      .p-multiselect,
+      .dates input,
+      .date-pair input,
+      .book-search .query
+    ) {
+    --ef-edge: var(--ef-rule);
+    --ef-fill: var(--ef-field, var(--ef-inset));
+    background:
+      linear-gradient(var(--ink), var(--ink)) left bottom/0 2px no-repeat,
+      var(--ef-fill);
+    box-shadow: inset 0 -2px var(--ef-edge);
+    color: var(--ink);
+    border: 0;
+    border-radius: 0;
+    min-height: 40px;
+    transition:
+      background-size var(--ef-fast) ease-out,
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+  }
+  & :is(.p-inputtext:not(.p-select-label), .p-textarea, .date-pair input, .dates input) {
+    padding: 8px 12px;
+    caret-color: var(--ink);
+  }
+  & :is(.p-inputtext, .p-textarea)::placeholder,
+  & .p-placeholder {
+    color: #6a6a6a;
+    opacity: 1;
+  }
+  & :is(.p-select, .p-multiselect) {
+    align-items: center;
+    max-width: 100%;
+  }
+  & :is(.p-select-label, .p-multiselect-label) {
+    border: 0;
+    background: none;
+    padding: 9px 0 9px 12px;
+    box-shadow: none;
+    color: inherit;
+  }
+  & .p-select:has(.p-select-clear-icon) .p-select-label {
+    padding-right: 22px;
+  }
+  & .p-select.p-select-sm {
+    min-height: 32px;
+  }
+  & .p-select.p-select-sm .p-select-label {
+    padding-block: 6px;
+  }
+  & .p-select.p-select-lg {
+    min-height: 56px;
+  }
+  & .p-select-filter-container input {
+    padding-right: 36px;
+  }
+  & .search input.p-inputtext {
+    padding-left: 38px;
+  }
+  & .search > svg {
+    color: var(--muted);
+  }
+  & .book-search .query {
+    border: 0;
+    border-radius: 0;
+    box-shadow: inset 0 -2px var(--ef-edge);
+  }
+  & .book-search .query :is(.p-select, .p-inputtext) {
+    background: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 40px;
+  }
+  & .book-search .query .p-inputtext {
+    padding-inline: 12px;
+  }
+  & .book-search .query .p-select-dropdown {
+    border-right: 1px solid var(--ef-rule);
+    border-radius: 0;
+  }
+  & .book-search .query .p-select {
+    border-radius: 0;
+  }
+  & .p-select .p-select-dropdown,
+  & .p-multiselect .p-multiselect-dropdown {
+    border-radius: 0;
+  }
+  & :is(.p-select-dropdown, .p-multiselect-dropdown) {
+    width: 36px;
+    height: 100%;
+    color: var(--ef-dim);
+    flex-shrink: 0;
+  }
+  & :is(.p-select-dropdown, .p-multiselect-dropdown):not(:has([data-pc-section='loadingicon'])) {
+    & > svg:not(.p-icon-spin) {
+      display: none;
+    }
+    &::after {
+      content: '';
+      width: 10px;
+      height: 6px;
+      background: currentColor;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+      transition: rotate var(--ef-fast) var(--ef-snap);
+    }
+  }
+  &
+    :is(.p-select-open, .p-multiselect-open, [data-p~='open'])
+    :is(.p-select-dropdown, .p-multiselect-dropdown)::after {
+    rotate: 180deg;
+  }
+  &
+    :is(
+      .p-inputtext:not(.p-select-label),
+      .p-textarea,
+      .dates input,
+      .date-pair input,
+      .p-select,
+      .p-multiselect,
+      .book-search .query
+    ):not(.p-invalid, .p-disabled, [readonly], :disabled) {
+    &:hover {
+      --ef-edge: var(--ef-dim);
+    }
+    &:is(:focus-within, .p-focus, .p-select-open, .p-multiselect-open) {
+      background-size: 100% 2px;
+      transition-duration: var(--ef-base);
+    }
+    &:focus-visible,
+    &:has(:focus-visible) {
+      outline: 2px solid var(--ef-focus);
+      outline-offset: 2px;
+    }
+  }
+  & :is(.p-select, .p-multiselect) :is(.p-select-label, .p-multiselect-label):focus-visible {
+    outline: none;
+  }
+  & :is(.p-select-open, .p-multiselect-open):has(:focus-visible) {
+    outline: none;
+    --ef-edge: var(--ink);
+  }
+  & .book-search .query :is(.p-inputtext, .p-select):is(:focus-visible, :has(:focus-visible)) {
+    outline: none;
+  }
+  & :is(.p-inputtext, .p-textarea, .p-select, .p-multiselect).p-invalid {
+    --ef-edge: #bd2525;
+  }
+  & :is(.p-inputtext, .p-textarea, .p-select, .p-multiselect):is(:disabled, .p-disabled) {
+    --ef-edge: var(--line);
+    opacity: 0.6;
+  }
+  &
+    .p-inputnumber
+    :is(.p-inputnumber-button, .p-inputnumber-increment-button, .p-inputnumber-decrement-button) {
+    background: var(--ef-band);
+    color: var(--ink);
+    border: 0;
+    border-radius: 0;
+  }
+  & .p-inputnumber:has(.p-inputnumber-button-group) input {
+    padding-right: 40px;
+  }
+  & .p-datepicker:has(.p-datepicker-dropdown) .p-inputtext {
+    min-width: 0;
+  }
+
+  /* The switch uses a dark track and a single signal dot. */
+  & .p-toggleswitch {
+    --p-toggleswitch-width: 52px;
+    --p-toggleswitch-height: 28px;
+    --p-toggleswitch-handle-size: 20px;
+    --p-toggleswitch-gap: 4px;
+    --p-toggleswitch-background: #a9a9a9;
+    --p-toggleswitch-hover-background: #858585;
+    --p-toggleswitch-checked-background: var(--ink);
+    --p-toggleswitch-checked-hover-background: #303030;
+    --p-toggleswitch-handle-checked-background: var(--ef-on-ink);
+    --p-toggleswitch-handle-checked-hover-background: #8ed6ff;
+    flex-shrink: 0;
+  }
+  & .p-toggleswitch .p-toggleswitch-slider {
+    border: 0;
+    transition: background-color var(--ef-fast);
+  }
+  & .p-toggleswitch .p-toggleswitch-handle {
+    transition:
+      left var(--ef-fast) var(--ef-snap),
+      background-color var(--ef-fast);
+  }
+  & .p-toggleswitch.p-toggleswitch-checked .p-toggleswitch-slider {
+    background: var(--ink);
+  }
+  & .p-toggleswitch.p-toggleswitch-checked .p-toggleswitch-handle {
+    background: var(--ef-on-ink);
+  }
+  & .zone-controls .switch i {
+    background: #aaa;
+    transition: background-color var(--ef-fast);
+  }
+  & .zone-controls .switch i::after {
+    transition:
+      transform var(--ef-fast) var(--ef-snap),
+      background-color var(--ef-fast);
+  }
+  & .zone-controls .switch[aria-checked='true'] i {
+    background: var(--ink);
+  }
+  & .zone-controls .switch[aria-checked='true'] i::after {
+    background: var(--ef-on-ink);
+  }
+  & :is(.merge i, .p-checkbox .p-checkbox-box) {
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--ef-rule);
+    border-radius: 0;
+    background: var(--ef-inset);
+    transition:
+      background-color var(--ef-fast),
+      border-color var(--ef-fast);
+  }
+  & :is(.merge[aria-checked='true'] i, .p-checkbox-checked .p-checkbox-box) {
+    color: var(--ef-on-ink);
+    background: var(--ink);
+    border-color: var(--ink);
+  }
+  & .p-checkbox-checked .p-checkbox-icon {
+    color: var(--ef-on-ink);
+  }
+  & :is(.merge i, .p-checkbox-box) svg {
+    animation: ef-check var(--ef-fast) ease-out;
+  }
+  & .p-multiselect .p-chip {
+    font-size: 12px;
+    border-radius: 20px;
+    background: var(--ef-band);
+    color: var(--ink);
+  }
+
+  /* Action and control buttons never lift. Urgent actions keep their severity. */
+  & .p-button {
+    border-radius: 4px;
+    min-height: 40px;
+    font-weight: 600;
+    box-shadow: none;
+    transition:
+      color var(--ef-fast),
+      background-color var(--ef-fast),
+      border-color var(--ef-fast);
+    --p-button-padding-x: 15px;
+    --p-button-padding-y: 8px;
+  }
+  & .p-button-sm {
+    min-height: 32px;
+    --p-button-sm-padding-x: 11px;
+    --p-button-sm-padding-y: 5px;
+  }
+  & .kiosk .p-button:not(.p-button-sm) {
+    min-height: 44px;
+  }
+  &
+    .p-button:not(
+      .p-button-outlined,
+      .p-button-text,
+      .p-button-link,
+      .p-button-danger,
+      .p-button-success,
+      .p-button-warn,
+      .p-button-info,
+      .p-button-help,
+      .p-button-contrast
+    ) {
+    --ef-button: var(--ef-control);
+    --ef-over: #535353;
+    --ef-down: #202020;
+    color: #fff;
+    background: var(--ef-button);
+    border-color: transparent;
+    &:enabled:active {
+      background: var(--ef-down);
+      transition-duration: 50ms;
+    }
+  }
+  &
+    :is(
+      .login-box,
+      .book-search,
+      .terminal,
+      .section-head,
+      .p-dialog .actions,
+      .p-dialog-footer,
+      .reservation .actions,
+      .inspector > .actions
+    )
+    .p-button:not(
+      .p-button-outlined,
+      .p-button-text,
+      .p-button-secondary,
+      .p-button-link,
+      .p-button-danger,
+      .p-button-success,
+      .p-button-warn,
+      .p-button-info,
+      .p-button-help,
+      .p-button-contrast
+    ) {
+    --ef-button: var(--primary);
+    --ef-over: #0054be;
+    --ef-down: #00418f;
+  }
+  & .p-button.p-button-outlined:not(.p-button-danger, .p-button-warn, .p-button-success) {
+    background: var(--ef-field, var(--ef-inset));
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  & :is(.page, .inspector) .p-button-outlined.p-button-secondary {
+    background-color: #e8e8e8;
+  }
+  & .p-button-text:not(.p-button-danger, .p-button-warn, .p-button-success) {
+    color: var(--ink);
+  }
+  & .p-button:disabled {
+    opacity: 1;
+    background-color: var(--ef-band);
+    border-color: transparent;
+    color: #787878;
+  }
+  & .p-button.p-button-text:disabled {
+    background: none;
+    color: #858585;
+  }
+  & .p-button:enabled:active {
+    transition-duration: 50ms;
+  }
+  & :is(.plain, .p-button):focus-visible {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: 2px;
+  }
+  & .plain {
+    border-radius: 4px;
+    color: var(--ef-dim);
+    transition:
+      background-color var(--ef-fast),
+      color var(--ef-fast);
+  }
+  & :is(.top .plain, .login .appearance, .inspector .plain[title='关闭详情'], .p-button-icon-only) {
+    border-radius: 50%;
+    aspect-ratio: 1;
+    color: var(--ink);
+  }
+  & .top .plain {
+    width: 36px;
+    min-height: 36px;
+  }
+  & .plain:focus-visible {
+    background: var(--ef-band);
+    color: var(--ink);
+  }
+  & .p-tag {
+    border-radius: 2px;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  &
+    .p-tag:not(
+      .p-tag-success,
+      .p-tag-danger,
+      .p-tag-warn,
+      .p-tag-info,
+      .p-tag-contrast,
+      .p-tag-secondary
+    ) {
+    background: var(--ef-tint);
+    color: #004da8;
+  }
+  & .badge {
+    color: var(--ef-focus);
+    background: var(--ef-tint);
+    border-radius: 2px;
+  }
+  & .icon-box {
+    color: var(--ink);
+    border-radius: 4px;
+    background: var(--ef-inset);
+  }
+  & .icon-box svg {
+    stroke-width: 1.75;
+  }
+
+  /* A selected tab makes room for the small arrow without changing the row width. */
+  & .tabs {
+    background: transparent;
+    border: 0;
+    flex-wrap: wrap;
+    gap: 3px;
+    padding: 0;
+    overflow: visible;
+  }
+  & .tabs button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 7px 21px;
+    color: var(--ef-control);
+    transition:
+      padding var(--ef-fast) ease-out,
+      background-color var(--ef-fast),
+      color var(--ef-fast);
+  }
+  & .tabs:not(.switcher) {
+    border-bottom: 1px solid var(--line);
+  }
+  & .tabs button + button::before {
+    content: '';
+    width: 2px;
+    height: 55%;
+    position: absolute;
+    left: -2px;
+    top: 22.5%;
+    background: var(--line);
+  }
+  & .tabs button::after {
+    content: '';
+    position: absolute;
+    right: 7px;
+    width: 17px;
+    height: 17px;
+    opacity: 0;
+    translate: -4px 0;
+    background: var(--ef-paper)
+      url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23191919' d='M6 4l5 4-5 4z'/%3E%3C/svg%3E")
+      center / 15px no-repeat;
+    transition:
+      opacity var(--ef-fast),
+      translate var(--ef-fast) ease-out;
+  }
+  & .tabs button:is(.active, [aria-pressed='true']) {
+    background: var(--ef-band);
+    box-shadow: none;
+    color: var(--ink);
+    padding-left: 11px;
+    padding-right: 31px;
+    font-weight: 600;
+  }
+  & .tabs button:is(.active, [aria-pressed='true'])::after {
+    opacity: 1;
+    translate: 0;
+  }
+  & .tabs button:is(.active, [aria-pressed='true'])::before,
+  & .tabs button:is(.active, [aria-pressed='true']) + button::before {
+    opacity: 0;
+  }
+  & .tabs button > span {
+    margin-left: 4px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Short filters use capsules. View mode and time range use the sliding plate. */
+  & :is(.switcher:not(.tabs), .result-view, .grouping) {
+    display: inline-flex;
+    align-items: stretch;
+    position: relative;
+    gap: 0;
+    padding: 3px;
+    background: var(--ef-band);
+    border: 0;
+    border-radius: 999px;
+    --ef-indicator-radius: 999px;
+    --ef-indicator: var(--ink);
+  }
+  & :is(.switcher:not(.tabs), .result-view, .grouping) button {
+    background: transparent;
+    position: relative;
+    box-shadow: none;
+    border: 0;
+    border-radius: 999px;
+    padding: 6px 13px;
+    min-height: 32px;
+    line-height: 1.25;
+    color: var(--ef-control);
+    transition:
+      color var(--ef-fast),
+      background-color var(--ef-fast);
+  }
+  & .grouping button {
+    min-height: 27px;
+    padding: 4px 10px;
+  }
+  & :is(.switcher:not(.tabs), .result-view, .grouping) button[aria-pressed='true'] {
+    color: white;
+    background: transparent;
+    box-shadow: none;
+  }
+  & :is(.switcher:not(.tabs), .result-view, .grouping):not([data-ink]) button[aria-pressed='true'] {
+    background: var(--ink);
+  }
+  & :is(.catalogue .states, .lighting .levels) {
+    gap: 6px;
+  }
+  & :is(.catalogue .states, .lighting .levels) button {
+    border: 1px solid var(--ef-rule);
+    background: transparent;
+    color: var(--ef-control);
+    padding: 7px 13px;
+    min-height: 34px;
+    border-radius: 999px;
+    transition:
+      background-color var(--ef-fast),
+      border-color var(--ef-fast),
+      color var(--ef-fast);
+  }
+  & :is(.catalogue .states, .lighting .levels) button[aria-pressed='true'] {
+    background: var(--ink);
+    color: white;
+    border-color: var(--ink);
+  }
+
+  @media (hover: hover) {
+    &
+      .p-button:not(
+        .p-button-outlined,
+        .p-button-text,
+        .p-button-link,
+        .p-button-danger,
+        .p-button-success,
+        .p-button-warn,
+        .p-button-info,
+        .p-button-help,
+        .p-button-contrast
+      ):enabled:hover:not(:active) {
+      background: var(--ef-over);
+    }
+    &
+      .p-button.p-button-outlined:not(
+        .p-button-danger,
+        .p-button-warn,
+        .p-button-success
+      ):enabled:hover {
+      background: var(--ink);
+      color: white;
+    }
+    & .plain:hover,
+    & .p-button.p-button-text:not(.p-button-danger, .p-button-warn, .p-button-success):enabled:hover {
+      color: var(--ink);
+      background: #19191910;
+    }
+    & :is(.tabs, .switcher, .grouping, .result-view) button:not(.active, [aria-pressed='true']):hover {
+      background: #1919190d;
+      color: var(--ink);
+    }
+    & :is(.catalogue .states, .lighting .levels) button:not([aria-pressed='true']):hover {
+      border-color: var(--ink);
+      background: #1919190a;
+    }
+    & :is(.link, .plain, .p-button-text) svg:is(.lucide-arrow-up-right, .lucide-chevron-right) {
+      transition: translate var(--ef-fast);
+    }
+    & :is(.link, .plain, .p-button-text):hover svg:is(.lucide-arrow-up-right, .lucide-chevron-right) {
+      translate: 2px 0;
+    }
+  }
+  @media (max-width: 700px) {
+    & .top .plain {
+      width: 32px;
+      min-height: 34px;
+      aspect-ratio: auto;
+    }
+    & .tabs {
+      gap: 3px;
+    }
+    & .tabs button {
+      font-size: 13px;
+      padding-inline: 16px;
+    }
+    & .tabs button:is(.active, [aria-pressed='true']) {
+      padding-inline: 6px 26px;
+    }
+    & :is(.switcher:not(.tabs), .result-view) button {
+      padding-inline: 10px;
+    }
+    & :is(.catalogue .states, .lighting .levels) button {
+      padding: 6px 9px;
+      font-size: 13px;
+    }
+    & :is(.dates input, .date-pair input) {
+      min-width: 0;
+      padding-inline: 5px;
+    }
+    & :is(.p-select-dropdown, .p-multiselect-dropdown) {
+      width: 29px;
+    }
+    & :is(.p-select-label, .p-multiselect-label) {
+      padding-left: 8px;
+    }
+    & .p-toggleswitch {
+      --p-toggleswitch-width: 44px;
+      --p-toggleswitch-height: 24px;
+      --p-toggleswitch-handle-size: 16px;
+    }
+  }
+  @media (max-width: 365px) {
+    & .top .plain {
+      width: 30px;
+    }
+  }
+  @media (max-width: 470px) {
+    & .catalogue .states {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+    }
+    & .catalogue .states button {
+      padding: 6px 0;
+      font-size: clamp(11px, 3.3vw, 13px);
+    }
+  }
+  @media (max-width: 340px) {
+    & .catalogue .states {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .catalogue .states button {
+      font-size: 13px;
+    }
+  }
+}
+@keyframes ef-check {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}

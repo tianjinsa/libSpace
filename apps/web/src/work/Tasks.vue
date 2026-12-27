@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, watch, reactive, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -385,11 +386,11 @@ watch(opened, (open) => {
 })
 </script>
 <template>
-  <section class="content jobs paged" :class="{ narrow: !admin && !completed }">
+  <section class="content jobs paged">
     <div class="section-head">
       <div>
         <div class="actions">
-          <h1>{{ admin ? '后勤任务' : '我的任务' }}</h1>
+          <PageTitle section="Work orders">{{ admin ? '后勤任务' : '我的任务' }}</PageTitle>
           <Button v-if="fromStats" text size="small" @click="returnToStats">返回统计</Button>
         </div>
         <p>
@@ -775,6 +776,19 @@ watch(opened, (open) => {
   <Report v-model="targetReport" />
 </template>
 <style scoped>
+@media (max-width: 570px) {
+  .jobs .tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    border: none;
+  }
+  .jobs .tabs button {
+    min-width: 0;
+    padding: 8px 2px;
+    font-size: 13px;
+  }
+}
 .history-tools,
 .date-pair,
 .date-pair label {
@@ -863,6 +877,11 @@ watch(opened, (open) => {
 .task-grid {
   display: grid;
   gap: 14px;
+}
+@media (min-width: 900px) {
+  .task-grid:not(.wide) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .task-grid.wide {
   grid-template-columns: repeat(auto-fit, minmax(min(365px, 100%), 1fr));

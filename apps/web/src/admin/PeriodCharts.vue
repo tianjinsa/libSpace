@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vIndicator } from '../endfield/indicator'
 import { computed } from 'vue'
 import {
   ArrowUpRight,
@@ -228,7 +229,7 @@ const colors = ['#467ae5', '#6d5eea', '#10a492', '#94a3b8', '#e29438', '#c07da2'
       <section class="panel">
         <div class="between wrap">
           <h2>后勤结单效率</h2>
-          <div class="grouping">
+          <div v-indicator class="grouping">
             <button :aria-pressed="!byDay" @click="byDay = false">按类型</button>
             <button :aria-pressed="byDay" @click="byDay = true">按日期</button>
           </div>

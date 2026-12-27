@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { Boxes, PackagePlus, MapPin, ClipboardList, TriangleAlert } from 'lucide-vue-next'
@@ -31,10 +32,10 @@ async function process(r: Claim, action: string) {
 }
 </script>
 <template>
-  <section class="content narrow">
+  <section class="content supplies">
     <div class="section-head">
       <div>
-        <h1>{{ admin ? '备品仓库' : '我的备品' }}</h1>
+        <PageTitle section="Supplies">{{ admin ? '备品仓库' : '我的备品' }}</PageTitle>
         <p>任务完成时自动记为消耗。未使用的备品可在完成前归还。</p>
       </div>
       <Button outlined severity="secondary" @click="a.locate('B01-Z04', true)"

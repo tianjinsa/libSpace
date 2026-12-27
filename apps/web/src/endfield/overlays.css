@@ -1,0 +1,375 @@
+:root[data-skin='endfield-blue'] {
+  /* PrimeVue mounts its popups outside the application shell. Use the same
+    anchored panel and signal notch for map pickers and teleported menus. */
+  & :is(.p-select-overlay, .p-multiselect-overlay, .p-datepicker-panel, .suggest, .layer-panel) {
+    background: var(--ef-raised);
+    border: 1px solid var(--line);
+    border-radius: 0;
+    color: var(--ink);
+    box-shadow: var(--ef-cast);
+    scrollbar-color: var(--ef-rule) transparent;
+    scrollbar-width: thin;
+    &::before {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      z-index: 2;
+      top: 0;
+      left: 0;
+      width: 50%;
+      height: 8px;
+      background: var(--primary);
+      clip-path: polygon(0 0, 100% 0, 100% 4px, 36px 4px, 32px 8px, 28px 4px, 0 4px);
+      transform-origin: left;
+      animation: ef-wipe var(--ef-base) ease-out;
+    }
+  }
+  & :is(.p-select-overlay, .p-multiselect-overlay) {
+    padding-block: 5px 3px;
+    max-width: calc(100vw - 12px);
+    /* PrimeVue sets a 2px inline margin and reverses it for upward placement. */
+    margin-top: 4px !important;
+    &[style*='bottom'] {
+      margin-top: -4px !important;
+    }
+  }
+  & :is(.p-select-list-container, .p-multiselect-list-container):not(:has(.p-virtualscroller)) {
+    max-height: min(288px, 42dvh) !important;
+  }
+  & :is(.p-select-list, .p-multiselect-list) {
+    padding: 0;
+    gap: 0;
+  }
+  & :is(.p-select-list-container, .p-multiselect-list-container) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ef-rule) transparent;
+  }
+  & :is(.p-select-header, .p-multiselect-header) {
+    padding: 8px 12px;
+  }
+  & :is(.p-select-option, .p-multiselect-option, .suggest button) {
+    min-height: 36px;
+    border-radius: 0;
+    font-size: 14px;
+    line-height: 1.35;
+    white-space: normal;
+    padding: 8px 14px;
+    overflow-wrap: anywhere;
+    border: 0;
+    color: var(--ink);
+    background: none;
+    transition:
+      background-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+    &:hover:not(.p-disabled),
+    &.p-focus {
+      background: #1919190d;
+    }
+    &[aria-selected='true'] {
+      font-weight: 650;
+      background: var(--ef-band);
+      box-shadow: inset 3px 0 var(--ink);
+    }
+    &[aria-selected='true'].p-focus {
+      background: var(--line);
+    }
+    &.p-focus {
+      outline: 2px solid var(--ink);
+      outline-offset: -2px;
+    }
+    &.p-disabled {
+      color: var(--ef-dim);
+      opacity: 0.6;
+    }
+  }
+  & :is(.p-select-empty-message, .p-multiselect-empty-message) {
+    color: var(--ef-dim);
+    padding: 12px;
+  }
+  & .p-virtualscroller .p-select-option-label,
+  & .p-virtualscroller .p-multiselect-option-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  & .p-datepicker-panel {
+    max-width: calc(100vw - 12px);
+    max-height: calc(100dvh - 18px);
+    --p-datepicker-date-border-radius: 0;
+    --p-datepicker-date-selected-background: var(--ink);
+    --p-datepicker-date-today-background: transparent;
+    --p-datepicker-date-today-color: var(--ink);
+    --p-datepicker-date-padding: 0;
+    --p-datepicker-date-width: min(40px, 12vw);
+    --p-datepicker-date-height: min(40px, 12vw);
+  }
+  & .p-datepicker-panel .p-datepicker-day {
+    position: relative;
+  }
+  & .p-datepicker-panel .p-datepicker-header {
+    background: transparent;
+    border: 0;
+  }
+  & .p-datepicker-panel .p-datepicker-today .p-datepicker-day::after {
+    content: '';
+    position: absolute;
+    bottom: 3px;
+    width: 12px;
+    height: 2px;
+    background: var(--primary);
+  }
+  & .p-datepicker-panel .p-datepicker-today .p-datepicker-day-selected::after {
+    background: var(--ef-on-ink);
+  }
+  & .p-datepicker-panel .p-datepicker-day-selected {
+    font-weight: 700;
+  }
+  /* Suppress the preset's scale keyframes before applying the slide. */
+  &
+    :is(
+      .p-anchored-overlay-enter-active,
+      .p-anchored-overlay-leave-active,
+      .p-dialog-enter-active,
+      .p-dialog-leave-active,
+      .p-toast-message-enter-active,
+      .p-toast-message-leave-active
+    ) {
+    animation: none;
+  }
+  & :is(.p-anchored-overlay-enter-active, .lens-enter-active, .p-dialog-enter-active) {
+    transition:
+      opacity var(--ef-fast) ease-out,
+      transform var(--ef-base) ease-out;
+  }
+  & :is(.p-anchored-overlay-enter-from, .lens-enter-from) {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  & .p-anchored-overlay-enter-from[style*='bottom'] {
+    transform: translateY(4px);
+  }
+  & :is(.p-anchored-overlay-leave-active, .lens-leave-active, .p-dialog-leave-active) {
+    transition: opacity var(--ef-fast) ease-in;
+    pointer-events: none;
+  }
+  & :is(.p-anchored-overlay-leave-to, .lens-leave-to, .p-dialog-leave-to) {
+    opacity: 0;
+    transform: none;
+  }
+  & .suggest {
+    animation: ef-shift var(--ef-fast) ease-out;
+    --ef-from-y: -4px;
+    padding-block: 8px 4px;
+  }
+  & .p-dialog-enter-from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  & .p-drawer-enter-active {
+    animation-duration: var(--ef-base);
+    animation-timing-function: ease-out;
+  }
+  & .p-drawer-leave-active {
+    animation-duration: var(--ef-fast);
+    animation-timing-function: ease-in;
+  }
+  & .p-overlay-mask {
+    --p-mask-background: rgba(15, 15, 15, 0.5);
+    --p-mask-transition-duration: var(--ef-fast);
+  }
+  & :is(.p-dialog, .p-drawer) {
+    background: var(--ef-raised);
+    border: none;
+    box-shadow: var(--ef-float);
+    border-radius: 0;
+    color: var(--ink);
+  }
+  & :is(.p-dialog-header, .p-drawer-header) {
+    position: relative;
+    flex-shrink: 0;
+    background: var(--ef-hatch-light), #1f1f1f;
+    color: white;
+    min-height: 62px;
+    justify-content: center;
+    padding: 12px 50px !important;
+  }
+  & .p-dialog-title {
+    color: white;
+    text-align: center;
+    font-weight: 400;
+    font-size: 20px;
+    line-height: 1.4;
+  }
+  & .p-dialog-header::after {
+    content: '';
+    position: absolute;
+    bottom: 8px;
+    width: 32px;
+    height: 2px;
+    background: repeating-linear-gradient(90deg, #fff8 0 2px, transparent 2px 6px);
+  }
+  & :is(.p-dialog-header-actions, .p-drawer-close-button) {
+    position: absolute;
+    right: 8px;
+  }
+  &
+    :is(.p-dialog-header, .p-drawer-header)
+    .p-button:is(.p-dialog-close-button, .p-drawer-close-button, .p-dialog-maximize-button) {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    color: white;
+    background: transparent;
+    box-shadow: none;
+    &:hover {
+      background: #fff1;
+      color: white;
+    }
+    &:active {
+      color: #ccc;
+    }
+    &:focus-visible {
+      outline-color: var(--ef-on-ink);
+    }
+    & svg {
+      width: 20px;
+      height: 20px;
+      transition: rotate var(--ef-fast) ease-out;
+    }
+  }
+  @media (hover: hover) {
+    & :is(.p-dialog-close-button, .p-drawer-close-button):hover svg {
+      rotate: 90deg;
+    }
+  }
+  & .p-dialog-content {
+    padding-top: 20px !important;
+    background: var(--ef-dots) center/19px 19px;
+    scrollbar-width: thin;
+  }
+  & .p-dialog-footer {
+    border-top: 1px solid var(--line);
+    padding: 16px 20px;
+    gap: 12px;
+  }
+  & .p-dialog-footer .p-button-outlined:not(:hover, :disabled) {
+    background-image: radial-gradient(#19191912 0.7px, transparent 1px);
+    background-size: 4px 4px;
+  }
+  & .p-dialog-content > .stack > p {
+    background: var(--ef-raised);
+  }
+  & .p-drawer-header {
+    min-height: 52px;
+    justify-content: flex-start;
+    padding: 10px 50px 10px 20px !important;
+    box-shadow: inset 4px 0 var(--ef-on-ink);
+  }
+  & .p-drawer-title {
+    font-size: 18px;
+    font-weight: 500;
+    color: white;
+  }
+  & .p-drawer-content {
+    padding-top: 16px;
+    scrollbar-width: thin;
+  }
+  & .p-fileupload-basic .p-button {
+    border-radius: 4px;
+  }
+  & .p-toast-message {
+    background: var(--ef-paper);
+    box-shadow: var(--ef-float);
+    border: 0;
+    border-radius: 0;
+    border-left: 4px solid currentColor;
+  }
+  & .p-toast-message-content {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+  & .p-toast-detail {
+    color: var(--ef-dim);
+  }
+  & .p-toast-summary {
+    color: var(--ink);
+  }
+  & .p-toast-message-enter-active {
+    transition:
+      transform var(--ef-base) ease-out,
+      opacity var(--ef-fast);
+  }
+  & .p-toast-message-leave-active {
+    transition: opacity var(--ef-fast) ease-in;
+  }
+  & .p-toast-message-leave-to {
+    opacity: 0;
+  }
+  & .p-toast-message-enter-from {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+  & .skin-grid button {
+    color: var(--ink);
+    transition:
+      border-color var(--ef-fast),
+      box-shadow var(--ef-fast);
+  }
+  & .skin-grid button[aria-pressed='true'] .skin-name svg {
+    animation: ef-check var(--ef-fast) ease-out;
+  }
+  @media (max-width: 570px) {
+    & .p-dialog-header {
+      min-height: 56px;
+    }
+    & .p-dialog-title {
+      font-size: 17px;
+    }
+    & .p-dialog-content {
+      padding: 16px 14px 18px !important;
+    }
+    & .p-dialog-footer {
+      padding: 12px 14px;
+    }
+    & .p-dialog .booking-footer .actions {
+      gap: 4px;
+    }
+    & .p-dialog .booking-footer .p-button {
+      font-size: 13px;
+      padding-inline: 8px;
+    }
+    & .p-dialog .booking-footer .p-button:last-child {
+      flex: 1;
+      min-width: max-content;
+    }
+    & .p-dialog .chosen-time {
+      padding: 9px;
+    }
+    & .p-dialog .chosen-time small {
+      font-size: 11px;
+      margin-left: 5px;
+    }
+    & .p-toast {
+      max-width: calc(100vw - 40px);
+    }
+  }
+  @media (max-width: 350px) {
+    & .appearance-dialog .skin-name {
+      font-size: 11px;
+      gap: 2px;
+    }
+    & .appearance-dialog .skin-grid small {
+      font-size: 10px;
+    }
+  }
+}
+@keyframes ef-wipe {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 1 1;
+  }
+}

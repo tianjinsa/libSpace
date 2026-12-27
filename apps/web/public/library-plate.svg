@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 560 450" fill="none" stroke="#222" stroke-linejoin="round">
+  <title>智阅空间 · 中庭与阅览层轴测图</title>
+  <defs>
+    <path id="tick" d="M-6 0h12M0-6V6"/>
+    <path id="bay" d="M0 0v34m5-31v34" stroke-width=".85"/>
+    <g id="windows" fill="none">
+      <use xlink:href="#bay" x="0" y="0"/>
+      <use xlink:href="#bay" x="20" y="10"/>
+      <use xlink:href="#bay" x="40" y="20"/>
+      <use xlink:href="#bay" x="60" y="30"/>
+      <use xlink:href="#bay" x="80" y="40"/>
+      <use xlink:href="#bay" x="100" y="50"/>
+      <use xlink:href="#bay" x="120" y="60"/>
+      <use xlink:href="#bay" x="140" y="70"/>
+      <use xlink:href="#bay" x="160" y="80"/>
+      <use xlink:href="#bay" x="180" y="90"/>
+      <use xlink:href="#bay" x="200" y="100"/>
+      <path d="M0 4l205 102.5m-205-76l205 102.5"/>
+    </g>
+    <g id="level">
+      <path fill="#fafafa" d="M60 0l220-110L500 0 280 110z"/>
+      <path fill="#e5e5e5" d="M60 0v10l220 110v-10z"/>
+      <path fill="#c3c3c3" d="M500 0v10L280 120v-10z"/>
+      <ellipse cx="280" rx="70" ry="35" fill="#cecece"/>
+      <path d="M212 8q68-58 136 0" stroke-width=".7"/>
+      <path d="M75 18v34l205 102.5V120.5z" fill="#fafafa"/>
+      <path d="M485 18v34L280 154.5V120.5z" fill="#aaa"/>
+      <use xlink:href="#windows" x="75" y="18"/>
+      <use xlink:href="#windows" transform="translate(485 18) scale(-1 1)"/>
+    </g>
+    <g id="row">
+      <path d="M0 0l56 28v-11L0-11z" fill="#b3b3b3"/>
+      <path d="M56 28l6-3V14l-6 3z" fill="#383838"/>
+      <path d="M0-11l56 28 6-3L6-14z" fill="#fff"/>
+      <path d="M0-6l56 28" stroke-width=".6"/>
+    </g>
+    <g id="stacks" stroke-width=".85">
+      <use xlink:href="#row"/>
+      <use xlink:href="#row" x="19" y="-9.5"/>
+      <use xlink:href="#row" x="38" y="-19"/>
+      <use xlink:href="#row" x="57" y="-28.5"/>
+    </g>
+  </defs>
+  <g stroke="#989898" stroke-width=".9">
+    <path d="M17 260l263-131 263 131-263 132zM17 155L280 24l263 131-263 132z"/>
+    <path stroke-dasharray="4 5" d="M280 6v426M30 86l500 251m0-251L30 337M60 113v213M500 113v213"/>
+    <use xlink:href="#tick" x="24" y="26"/><use xlink:href="#tick" x="536" y="26"/>
+    <use xlink:href="#tick" x="24" y="410"/><use xlink:href="#tick" x="536" y="410"/>
+  </g>
+  <path fill="#191919" opacity=".12" stroke="none" d="M39 300l226-113 221 110-227 114z"/>
+  <use xlink:href="#level" y="247"/>
+  <path d="M60 248v10l220 110v-10z" fill="#171717"/>
+  <path d="M210 337v29l46 23v-29zM233 349v29" fill="#0061d5"/>
+  <use xlink:href="#level" y="194"/>
+  <path d="M60 194v10l220 110v-10zM500 194v10L280 314v-10z" stroke="#0061d5" fill="#0061d5"/>
+  <use xlink:href="#level" y="141"/>
+  <path d="M75 141L280 38.5 485 141 280 243.5z"/>
+  <ellipse cx="280" cy="141" rx="82" ry="41"/>
+  <ellipse cx="280" cy="141" rx="61" ry="30" stroke="#0061d5" stroke-width="2"/>
+  <ellipse cx="280" cy="141" rx="52" ry="26" stroke-dasharray="2 3"/>
+  <use xlink:href="#stacks" x="97" y="140"/>
+  <use xlink:href="#stacks" transform="translate(463 140) scale(-1 1)"/>
+  <use xlink:href="#stacks" transform="translate(280 80) scale(.72 .72)"/>
+  <use xlink:href="#stacks" transform="translate(280 206) scale(-.72 .72)"/>
+  <path d="M27 27h42M27 33h18M493 410h36" stroke-width="2"/>
+  <path d="M280 141V21m-8 120h16" stroke="#0061d5"/>
+  <circle cx="280" cy="141" r="3" fill="#0061d5" stroke="none"/>
+</svg>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lightbulb, MapPin, PlugZap } from 'lucide-vue-next'
@@ -28,7 +29,7 @@ const summary = computed(() => {
 <template>
   <div class="content lighting">
     <header class="section-head">
-      <h1>灯光与供电</h1>
+      <PageTitle section="Utilities">灯光与供电</PageTitle>
       <div class="summary" v-if="a.state.utilities">
         <span
           ><Lightbulb />亮灯 <b>{{ summary.lit }} / {{ zones.length }}</b> 区</span
@@ -62,8 +63,7 @@ const summary = computed(() => {
       </div>
       <div v-for="p in zones" :key="p.id" class="utility">
         <div class="name">
-          <small>{{ p.id }}</small
-          ><strong>{{ p.name }}</strong>
+          <small>{{ p.id }}</small><strong>{{ p.name }}</strong>
         </div>
         <ZoneControls :zone="p" inline />
         <button class="locate" :aria-label="'地图定位' + p.name" @click="a.locate(p.id)">

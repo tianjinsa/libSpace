@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { vIndicator } from '../endfield/indicator'
 import { LayoutGrid, List } from 'lucide-vue-next'
 const list = defineModel<boolean>({ required: true })
 </script>
 <template>
-  <div class="result-view" role="group" aria-label="显示方式">
+  <div v-indicator class="result-view" role="group" aria-label="显示方式">
     <button type="button" :aria-pressed="!list" @click="list = false"><LayoutGrid />卡片</button>
     <button type="button" :aria-pressed="list" @click="list = true"><List />列表</button>
   </div>

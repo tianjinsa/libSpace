@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Search, RotateCcw, Check, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-vue-next'
+import { Search, RotateCcw, Check, ChevronDown, SlidersHorizontal } from 'lucide-vue-next'
 import { bookFields, bookStates, bookOrders, type BookFacet } from '../store'
 import type { SearchForm } from './catalogue'
 const props = defineProps<{
@@ -134,7 +134,7 @@ const categories = computed(() => choices('category')),
           aria-controls="book-advanced"
           @click="emit('toggle')"
         >
-          <ChevronUp v-if="expanded" /><ChevronDown v-else />{{ expanded ? '收起高级检索' : '高级检索'
+          <ChevronDown />{{ expanded ? '收起高级检索' : '高级检索'
           }}<span v-if="activeCount">({{ activeCount }})</span>
         </button>
         <Select
@@ -310,6 +310,9 @@ const categories = computed(() => choices('category')),
 }
 .advanced-btn[aria-expanded='true'] {
   background: #eef2ff;
+}
+.advanced-btn[aria-expanded='true'] svg {
+  rotate: 180deg;
 }
 .advanced-btn svg {
   width: 16px;

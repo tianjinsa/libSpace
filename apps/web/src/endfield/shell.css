@@ -1,0 +1,685 @@
+:root[data-skin='endfield-blue'] {
+  /* A static contour plate is kept behind the login form, never over a map. */
+  & .login {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: clamp(64px, 8vw, 146px);
+    background:
+      url('/contours.svg') center/cover no-repeat,
+      var(--ef-inset);
+    padding: clamp(20px, 5vw, 88px);
+  }
+  & .ef-atlas {
+    width: min(39vw, 590px);
+    flex: none;
+    color: var(--ink);
+  }
+  & .ef-plate {
+    position: relative;
+  }
+  & .ef-plate img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  & .ef-imprint {
+    border-top: 2px solid var(--ink);
+    padding-top: 8px;
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    font-size: 16px;
+    letter-spacing: 0.12em;
+    font-weight: 600;
+  }
+  & .ef-plate {
+    animation: ef-appear 400ms ease-out;
+  }
+  & .ef-imprint b {
+    font-size: clamp(22px, 2.7vw, 44px);
+    font-stretch: 125%;
+    line-height: 1;
+    letter-spacing: -0.035em;
+  }
+  & .ef-imprint::after {
+    content: '';
+    height: 12px;
+    width: 18%;
+    margin-left: auto;
+    background: linear-gradient(
+      to right,
+      #191919 34%,
+      #858585 34% 57%,
+      #cfcfcf 57% 73%,
+      var(--primary) 73%
+    );
+  }
+  & .login-box {
+    flex: none;
+    position: relative;
+    background: var(--ef-paper);
+    box-shadow: var(--ef-float);
+    border: none;
+    border-radius: 0;
+    padding: 36px 38px 28px;
+    gap: 18px;
+  }
+  & .login-box::before {
+    animation: ef-wipe var(--ef-base) ease-out;
+    transform-origin: left;
+    content: '';
+    position: absolute;
+    inset: 0 auto auto 0;
+    height: 5px;
+    width: 50%;
+    background: var(--primary);
+  }
+  & .login-box h1 {
+    font-size: 28px;
+    margin: 6px 0 0;
+  }
+  & .login-box p {
+    margin-top: -14px;
+  }
+  & .login-box .brand {
+    margin: 0;
+  }
+  & .login-box .p-button {
+    margin-top: 6px;
+  }
+  & .login-links {
+    justify-content: space-between;
+    gap: 6px;
+  }
+  & .login-links a {
+    padding-block: 6px;
+    position: relative;
+    font-weight: 500;
+  }
+  & .login-links .current {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  & .login-links .current::before {
+    content: '';
+    background: var(--primary);
+    height: 3px;
+    position: absolute;
+    inset: auto 0 0;
+  }
+  & .brand {
+    font-weight: 750;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    font-stretch: 115%;
+  }
+  & .brand img {
+    filter: brightness(0.95) hue-rotate(-31deg) saturate(1.4);
+  }
+  & .page:not(.mapPage) {
+    background: var(--ef-paper);
+  }
+  & .content {
+    gap: 18px;
+  }
+  & .content.paged {
+    padding-bottom: 12px;
+  }
+  & .section-head {
+    gap: 14px;
+    align-items: center;
+  }
+  & .section-head p {
+    margin-top: 6px;
+    color: #5e5e5e;
+    line-height: 1.55;
+  }
+  & .section-head .actions {
+    gap: 14px;
+  }
+  & .ef-heading {
+    display: grid;
+    justify-items: start;
+    width: fit-content;
+    gap: 5px;
+    font-size: clamp(26px, 2.2vw, 33px);
+    line-height: 1.2;
+  }
+  & .ef-caption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-stretch: 125%;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    font-weight: 600;
+    line-height: 20px;
+  }
+  & .ef-slot {
+    overflow: hidden;
+    display: inline-flex;
+    width: 66px;
+    height: 20px;
+  }
+  & .ef-slot i {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: flex-end;
+    background: #d9d9d9;
+  }
+  & .ef-slot svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 2.2;
+  }
+  & .ef-name {
+    font-weight: 700;
+  }
+  & .content :is(h2, h3) {
+    font-weight: 650;
+  }
+  & .content h2 {
+    font-size: 17px;
+  }
+  & .content .panel {
+    padding: 18px 20px;
+    gap: 14px;
+  }
+  & .panel {
+    background: var(--ef-card);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* One moving active mark per rail or segment group. Keep buttons in the normal flow. */
+  & :is(.rail nav, .horizontal, .floor-list, .switcher:not(.tabs), .grouping, .result-view) {
+    isolation: isolate;
+  }
+  & [data-ink]::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: -1;
+    pointer-events: none;
+    width: var(--ef-w);
+    height: var(--ef-h);
+    translate: var(--ef-x) var(--ef-y);
+    background: var(--ef-indicator, var(--ink));
+    border-radius: var(--ef-indicator-radius, 0);
+    transition:
+      translate var(--ef-fast) var(--ef-snap),
+      width var(--ef-fast) var(--ef-snap),
+      height var(--ef-fast) var(--ef-snap);
+  }
+  & [data-ink][data-snap]::before {
+    transition: none;
+  }
+  & .rail {
+    position: relative;
+    z-index: 1;
+    width: clamp(200px, 15vw, 228px);
+    max-width: 228px;
+    padding: 19px 0 0;
+    background: var(--ef-paper);
+    border-right: 1px solid var(--line);
+    box-shadow: var(--ef-cast);
+    scrollbar-width: thin;
+    scrollbar-color: var(--ef-rule) transparent;
+    overflow-x: hidden;
+    white-space: nowrap;
+    transition: max-width var(--ef-base) ease-in-out;
+  }
+  & .rail .brand {
+    color: var(--ink);
+    padding-inline: 19px;
+    font-size: 22px;
+  }
+  & .rail .brand img {
+    width: 30px;
+    flex: none;
+    filter: brightness(0.95) hue-rotate(-31deg) saturate(1.4);
+  }
+  & .rail > small {
+    margin: 5px 22px;
+    color: var(--ef-dim);
+    letter-spacing: 0.035em;
+    font-size: 12px;
+  }
+  & .rail nav {
+    position: relative;
+    margin-bottom: 18px;
+    --ef-indicator: var(--ef-band);
+  }
+  & .rail nav::before {
+    box-shadow: inset 4px 0 var(--primary);
+  }
+  & .rail nav small {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--ef-dim);
+    margin: 21px 22px 8px;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+  }
+  & .rail nav small::before {
+    content: '//';
+    font-stretch: 125%;
+    color: var(--ef-dim);
+  }
+  & .rail nav a {
+    position: relative;
+    isolation: isolate;
+    height: 46px;
+    margin: 0;
+    padding: 0 23px;
+    gap: 14px;
+    border: 0;
+    border-radius: 0;
+    font-size: 14px;
+    color: var(--ef-control);
+    transition: color var(--ef-fast);
+  }
+  & .rail nav a svg {
+    width: 20px;
+    height: 20px;
+    color: var(--ef-dim);
+    flex: none;
+    transition: color var(--ef-fast);
+  }
+  & .rail nav a::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--ef-inset);
+    scale: 0 1;
+    transform-origin: left;
+    transition: scale var(--ef-fast) ease-out;
+    z-index: -1;
+  }
+  & .rail nav a:is(.router-link-active, :hover, :focus-visible) {
+    background: none;
+    color: var(--ink);
+  }
+  & .rail nav a.router-link-active {
+    font-weight: 650;
+  }
+  & .rail nav a.router-link-active svg {
+    color: var(--primary);
+  }
+  & .rail-bottom {
+    color: var(--ef-dim);
+    margin-inline: 14px;
+    padding: 12px 0 16px 6px;
+    font-size: 12px;
+    border-top: 1px solid var(--line);
+  }
+  & .rail-bottom .plain {
+    margin-left: auto;
+    background: var(--ef-inset);
+    height: 36px;
+    width: 36px;
+    justify-content: center;
+    flex: none;
+  }
+  & .rail-bottom .plain:hover {
+    background: var(--ink);
+    color: var(--ef-on-ink);
+  }
+  & .rail-bottom .plain svg {
+    transition: rotate var(--ef-base) ease-in-out;
+  }
+  & .rail.compact {
+    max-width: 68px;
+  }
+  & .rail.compact .brand {
+    font-size: 0;
+  }
+  & .rail.compact :is(.rail-bottom .rail-label, nav a span, nav small) {
+    display: none;
+  }
+  & .rail.compact > small {
+    font-size: 0;
+    margin: 10px;
+  }
+  & .rail.compact nav a + small + a {
+    margin-top: 12px;
+  }
+  & .rail.compact .rail-bottom {
+    padding-left: 0;
+    justify-content: center;
+  }
+  & .rail.compact .rail-bottom .plain {
+    margin: 0;
+  }
+  & .rail.compact .rail-bottom .plain svg {
+    rotate: 180deg;
+  }
+  & .rail .rail-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  & .top {
+    background: var(--ef-paper);
+    min-height: 60px;
+    padding-inline: clamp(20px, 2.4vw, 40px);
+    gap: 15px;
+    border-color: var(--line);
+  }
+  & .top .connection {
+    color: var(--ef-dim);
+  }
+  & .top .connection::before {
+    box-shadow: none;
+  }
+  & .crumb {
+    color: var(--ef-dim);
+    font-size: 13px;
+  }
+  & .crumb::before {
+    content: '//';
+    font-stretch: 125%;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & .top .avatar {
+    background: var(--ink);
+    color: #fff;
+    border-radius: 50%;
+  }
+  & .top .account {
+    gap: 9px;
+  }
+  & .top .escape-link {
+    color: #b82f2b;
+  }
+  & .top .horizontal {
+    overflow: clip;
+    gap: 0;
+    --ef-indicator: linear-gradient(transparent calc(100% - 3px), var(--primary) 0);
+  }
+  & .horizontal a {
+    border: 0;
+    color: #5e5e5e;
+    position: relative;
+    transition:
+      color var(--ef-fast),
+      background-color var(--ef-fast);
+  }
+  & .horizontal a:focus-visible {
+    outline-offset: -3px;
+  }
+  & .horizontal a.router-link-active {
+    color: var(--ink);
+    font-weight: 650;
+    border-color: transparent;
+  }
+  & .horizontal a.router-link-active svg {
+    color: var(--primary);
+  }
+  & .horizontal[data-ink]::before {
+    clip-path: polygon(
+      0 100%,
+      0 calc(100% - 3px),
+      calc(50% - 4px) calc(100% - 3px),
+      50% calc(100% - 7px),
+      calc(50% + 4px) calc(100% - 3px),
+      100% calc(100% - 3px),
+      100% 100%
+    );
+    background: var(--primary);
+  }
+  & .mobile-menu a {
+    color: var(--ef-control);
+    border-radius: 0;
+    height: 46px;
+    margin: 0;
+  }
+  & .mobile-menu a.router-link-active {
+    background: var(--ef-band);
+    box-shadow: inset 4px 0 var(--primary);
+    color: var(--ink);
+  }
+  & .mobile-menu a.router-link-active svg {
+    color: var(--primary);
+  }
+
+  @media (hover: hover) {
+    & .rail nav a:not(.router-link-active):hover::before {
+      scale: 1;
+    }
+    & .horizontal a:hover {
+      color: var(--ink);
+      background: var(--ef-inset);
+    }
+  }
+  @media (min-width: 861px) {
+    & .top .horizontal {
+      position: relative;
+    }
+    & .horizontal a {
+      padding-inline: clamp(10px, 1.1vw, 20px);
+    }
+    & .kiosk .top {
+      min-height: 70px;
+    }
+  }
+  @media (max-width: 1210px) {
+    & .top {
+      padding-inline: 14px;
+      gap: 10px;
+    }
+    & .top .horizontal {
+      margin-left: 4px;
+    }
+    & .top .horizontal a {
+      padding-inline: 8px;
+    }
+    & .top .brand span,
+    & .top .account b {
+      display: none;
+    }
+  }
+  @media (max-width: 1050px) {
+    & .top .connection {
+      display: none;
+    }
+    & .top {
+      gap: 6px;
+      padding-inline: 12px;
+    }
+    & .top .horizontal a {
+      font-size: 14px;
+      gap: 5px;
+    }
+    & .top .account {
+      padding-left: 5px;
+    }
+  }
+  @media (max-width: 900px) {
+    & .ef-atlas {
+      display: none;
+    }
+  }
+  @media (max-width: 860px) {
+    & .top {
+      min-height: 54px;
+    }
+    & .top .horizontal {
+      margin: 0;
+      background: #fff;
+      border-color: var(--line);
+      box-shadow: 0 0 14px #0001;
+    }
+    & .top .horizontal a {
+      font-size: 12px;
+      padding: 0;
+      gap: 4px;
+      min-width: 0;
+    }
+    & .horizontal[data-ink]::before {
+      clip-path: polygon(
+        0 0,
+        100% 0,
+        100% 3px,
+        calc(50% + 4px) 3px,
+        50% 7px,
+        calc(50% - 4px) 3px,
+        0 3px
+      );
+    }
+    & .content {
+      gap: 14px;
+    }
+    & .content .panel {
+      padding: 16px;
+    }
+    & .section-head {
+      gap: 10px;
+    }
+  }
+  @media (max-width: 570px) {
+    & .ef-heading {
+      font-size: 22px;
+      gap: 3px;
+    }
+    & .ef-caption {
+      font-size: 10px;
+      line-height: 12px;
+      gap: 6px;
+    }
+    & .ef-slot {
+      width: 36px;
+      height: 12px;
+    }
+    & .ef-slot svg {
+      width: 12px;
+      height: 12px;
+    }
+    & .section-head p {
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    & .top {
+      gap: 4px;
+      padding-inline: 10px;
+    }
+    & .top .account {
+      padding: 0;
+      gap: 0;
+    }
+    & .content .panel {
+      padding: 13px;
+      gap: 11px;
+    }
+    & .content h2 {
+      font-size: 16px;
+    }
+    & .login-box {
+      padding: 26px 22px 20px;
+    }
+    & .login-box h1 {
+      font-size: 23px;
+    }
+  }
+  @media (max-width: 365px) {
+    & .top {
+      gap: 2px;
+      padding-inline: 6px;
+    }
+    & .top .brand {
+      font-size: 15px;
+      gap: 4px;
+    }
+    & .top .brand img {
+      width: 23px;
+    }
+    & .top .escape-link {
+      font-size: 12px;
+    }
+    & .login-box .brand span {
+      display: none;
+    }
+    & .login-links a {
+      font-size: 11px;
+    }
+  }
+  @media (max-height: 760px) {
+    & .rail nav a {
+      height: 40px;
+    }
+    & .rail nav small {
+      margin-top: 14px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .ef-slot i {
+      animation: ef-slide var(--ef-base) ease-out both;
+    }
+    & .ef-slot svg {
+      animation: ef-align var(--ef-base) 100ms ease-out both;
+    }
+    & .ef-caption > span + span,
+    & .ef-name {
+      animation: ef-appear var(--ef-base) 80ms ease-out both;
+    }
+    & .ef-name {
+      animation-delay: 120ms;
+    }
+    & .mobile-menu a {
+      animation: ef-shift var(--ef-base) ease-out backwards;
+      --ef-from-x: -8px;
+      animation-delay: 100ms;
+    }
+    & .mobile-menu a:nth-child(2) {
+      animation-delay: 150ms;
+    }
+    & .mobile-menu a:nth-child(3) {
+      animation-delay: 200ms;
+    }
+    & .mobile-menu a:nth-child(4) {
+      animation-delay: 250ms;
+    }
+    & .mobile-menu a:nth-child(5) {
+      animation-delay: 300ms;
+    }
+    & .mobile-menu a:nth-child(n + 6) {
+      animation-delay: 350ms;
+    }
+  }
+}
+
+@keyframes ef-slide {
+  from {
+    translate: -100% 0;
+  }
+}
+@keyframes ef-align {
+  from {
+    rotate: -45deg;
+  }
+}
+@keyframes ef-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ef-shift {
+  from {
+    opacity: 0;
+    translate: var(--ef-from-x, 0) var(--ef-from-y, 0);
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}

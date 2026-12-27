@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { ref } from 'vue'
 import MultiSelect from 'primevue/multiselect'
 import { Settings2, UserRound, Bot, ArrowUpRight } from 'lucide-vue-next'
@@ -36,7 +37,7 @@ async function save() {
   <div class="content">
     <div class="section-head">
       <div>
-        <h1>人员调度</h1>
+        <PageTitle section="Staff">人员调度</PageTitle>
         <p>按能力匹配，优先分配给可接单且负载较低的人员。工作量单位为预计工作点数。</p>
       </div>
     </div>

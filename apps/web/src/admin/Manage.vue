@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageTitle from '../components/PageTitle.vue'
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
@@ -143,7 +144,7 @@ async function publish() {
   <section class="content">
     <div class="section-head">
       <div>
-        <h1>运营管理</h1>
+        <PageTitle section="Operations">运营管理</PageTitle>
         <p>控制虚拟图书馆运行，管理空间开放状态与全馆通知。</p>
       </div>
       <RouterLink class="row" :to="a.link('stats')">查看运营统计<ChevronRight /></RouterLink>
