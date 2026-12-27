@@ -16,6 +16,7 @@ import { router } from './router'
 import App from './App.vue'
 import './style.css'
 import './endfield.css'
+import './compact.css'
 import { initAppearance } from './appearance'
 
 initAppearance()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { vIndicator } from '../endfield/indicator'
+import { useInspectorMotion } from '../endfield/inspector'
 import { computed, ref, watch, nextTick, shallowRef, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '../components/useQuery'
@@ -190,6 +191,7 @@ const canvas = ref<{
   }>(),
   scale = ref(1),
   drawer = ref<HTMLElement>()
+useInspectorMotion(drawer, () => (hideDetails.value ? undefined : selected.value?.id))
 const source = computed(() =>
   r.query.from === 'study' ||
   r.query.from === 'records' ||
@@ -748,11 +750,11 @@ async function closePlace() {
         </p>
       </template>
       <template v-else-if="selected && item">
-        <div class="between">
+        <div class="between detail-head">
           <span class="badge"><MapPin />{{ types[selected.kind] }}</span
           ><button class="plain" title="关闭详情" @click="switchFloor(floor.id)"><X /></button>
         </div>
-        <div class="stack gap6">
+        <div class="stack gap6 detail-rows">
           <h2 :key="selected.id" class="place-title">
             <span>{{ selected.name }}</span>
           </h2>
@@ -774,7 +776,7 @@ async function closePlace() {
             ><small v-else-if="selected.kind === 'seat'"> / 无电源</small></span
           >
         </div>
-        <section v-if="zoneBooks" class="zone-books stack gap6">
+        <section v-if="zoneBooks" class="zone-books stack gap6 detail-rows">
           <div class="between">
             <strong>分区馆藏</strong><small>{{ zoneBooks.count }} 座书架</small>
           </div>
@@ -787,7 +789,11 @@ async function closePlace() {
             >
           </div>
         </section>
-        <section v-if="zone && a.role === 'admin'" class="zone-utilities" aria-label="分区开关">
+        <section
+          v-if="zone && a.role === 'admin'"
+          class="zone-utilities detail-rows"
+          aria-label="分区开关"
+        >
           <div class="between">
             <strong>{{ zone === selected ? '分区开关' : zone.name + ' · 全区' }}</strong>
             <RouterLink :to="a.link('lighting', { floor: floor.id })"
@@ -887,7 +893,10 @@ async function closePlace() {
           </template>
           <p v-if="a.role === 'admin'">暂停这部电梯将影响所有楼层。</p>
         </div>
-        <div v-if="item.sources.length > 1 || item.faults.length" class="restriction-details">
+        <div
+          v-if="item.sources.length > 1 || item.faults.length"
+          class="restriction-details detail-rows"
+        >
           <div
             v-for="{ source, status } in item.sources.length > 1 ? item.sources : []"
             :key="source + status"
@@ -994,7 +1003,7 @@ async function closePlace() {
           :key="selected.id"
           :id="selected.id"
         />
-        <div v-else-if="children.length" class="stack gap6">
+        <div v-else-if="children.length" class="stack gap6 detail-rows">
           <h3>区域内对象 · {{ children.length }}</h3>
           <button v-for="p in children" :key="p.id" class="place-row" @click="select(p)">
             <span>{{ p.name }}</span><ChevronRight />
@@ -1060,7 +1069,7 @@ async function closePlace() {
           <h3>功能分区</h3>
           <small v-if="stats.total">空闲 / 总量</small>
         </div>
-        <div>
+        <div class="zone-list">
           <button v-for="(z, i) in zones" :key="z.id" class="place-row" @click="select(z)">
             <span class="zone-num" :class="'z' + i">{{ z.id.slice(-2) }}</span><b>{{ z.name }}</b>
             <div class="grow"></div>

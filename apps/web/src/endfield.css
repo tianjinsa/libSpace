@@ -4,6 +4,7 @@
 @import './endfield/overlays.css';
 @import './endfield/workspace.css';
 @import './endfield/map.css';
+@import './endfield/motion.css';
 
 /* Saira (SIL OFL 1.1) is bundled locally and only used by this theme. */
 @font-face {
@@ -35,6 +36,18 @@
   );
   --ef-hatch-light: repeating-linear-gradient(-45deg, #fff1 0 1.55px, transparent 1.55px 4.243px);
   --ef-dots: radial-gradient(circle at center, #19191914 1px, transparent 1.2px);
+  --ef-print: radial-gradient(circle at center, #1414141c 0.75px, transparent 1px);
+  --ef-ruling: repeating-linear-gradient(-45deg, #19191925 0 1px, transparent 1px 4.243px);
+  --ef-grid:
+    linear-gradient(to right, #2033450b 1px, transparent 1px),
+    linear-gradient(to bottom, #2033450b 1px, transparent 1px);
+  --ef-register: linear-gradient(
+    to right,
+    #191919 34%,
+    #858585 34% 57%,
+    #cfcfcf 57% 73%,
+    var(--primary) 73%
+  );
   --ef-tech:
     'LibSpace Saira', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --ef-fast: 200ms;

@@ -33,7 +33,7 @@ const tiers = computed(() =>
 const selected = computed(() => tiers.value.find((t) => t.n === tier.value)!)
 </script>
 <template>
-  <div class="stack gap10">
+  <div class="stack gap10 shelf-titles">
     <div class="between">
       <h3>书架分层</h3>
       <small>在架 / 分配 / 容量</small>

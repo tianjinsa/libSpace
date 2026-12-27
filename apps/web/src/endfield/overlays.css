@@ -9,7 +9,7 @@
     box-shadow: var(--ef-cast);
     scrollbar-color: var(--ef-rule) transparent;
     scrollbar-width: thin;
-    &::before {
+    &:not(.layer-panel)::before {
       content: '';
       position: absolute;
       pointer-events: none;

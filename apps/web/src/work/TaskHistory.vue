@@ -206,9 +206,9 @@ button:hover {
     display: grid;
     grid-template-columns: 1fr auto auto;
     grid-template-areas: 'kind person state' 'location location entry' 'time time entry' 'report report report';
-    padding: 12px 14px;
+    padding: 8px 10px;
     align-items: center;
-    gap: 5px 10px;
+    gap: 2px 7px;
   }
   tr + tr {
     border-top: 1px solid var(--line);

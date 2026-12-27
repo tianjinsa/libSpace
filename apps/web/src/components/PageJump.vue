@@ -133,7 +133,37 @@ nav:has(.page-jump) {
     display: none;
   }
 }
-@container pagebar (max-width: 338px) {
+@container pagebar (260px <= width <= 338px) {
+  .p-paginator:has(.page-jump) {
+    gap: 4px;
+    padding: 5px 2px;
+  }
+  .p-paginator:has(.page-jump) .p-paginator-content {
+    gap: 1px;
+  }
+  .p-paginator:has(.page-jump) .p-paginator-content button {
+    width: 32px;
+    height: 34px;
+    min-width: 32px;
+  }
+  .page-jump {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .page-jump .p-inputtext {
+    width: 38px;
+    font-size: 13px;
+  }
+  .page-jump > span {
+    min-width: 0;
+  }
+  .page-jump .p-button {
+    min-width: 38px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+}
+@container pagebar (width < 260px) {
   .p-paginator:has(.page-jump) {
     flex-direction: column;
     gap: 3px;

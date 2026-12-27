@@ -1,0 +1,559 @@
+/* A single density scale for the list screens in both skins. Keep this
+   out of the map canvas, dialog forms and the desktop layout. */
+@media (max-width: 700px) {
+  :root .page .content .compact-hidden {
+    display: none;
+  }
+  :root
+    .page
+    .content:is(
+      .jobs,
+      .catalogue,
+      .study,
+      .students,
+      .team,
+      .records,
+      .supplies,
+      .lighting,
+      .operations
+    ),
+  :root .page[data-page='manage'] .content {
+    --row-gap: 7px;
+    gap: 9px;
+    padding-block: 10px 14px;
+    & .section-head {
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    & .section-head h1 {
+      font-size: 19px;
+      line-height: 1.2;
+    }
+    & .section-head .ef-caption {
+      font-size: 9px;
+      line-height: 10px;
+    }
+    & .section-head .p-button {
+      min-height: 36px;
+      padding: 6px 10px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    & .section-head p {
+      font-size: 12px;
+      margin: 0;
+    }
+    & .grid,
+    & .task-results,
+    & .catalogue-body,
+    & .catalogue-results {
+      gap: var(--row-gap);
+    }
+    & .tabs:not(.switcher) {
+      gap: 2px;
+    }
+    & .tabs:not(.switcher) button {
+      padding-block: 5px;
+      min-height: 34px;
+      font-size: 13px;
+    }
+    & .result-view button {
+      padding: 4px 9px;
+      min-height: 28px;
+      font-size: 12px;
+    }
+    & :is(.attendance, .registrations, .study-filters, .search-panel) {
+      padding: 9px 10px;
+      gap: 8px;
+    }
+    & .list-row {
+      padding-block: 7px;
+      gap: 5px;
+    }
+  }
+  /* Keep the title and the page's action on one line, regardless of
+     whether the secondary description is one or two lines long. */
+  :root .page .content:is(.supplies, .students, .team, .study, .records, .catalogue) {
+    & .section-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 4px;
+    }
+    & .section-head > div:first-child {
+      display: contents;
+    }
+    & .section-head > :nth-child(2) {
+      grid-area: 1/2;
+    }
+    & .section-head p {
+      grid-column: 1/-1;
+    }
+    & .tabs button,
+    & .tabs button.active {
+      min-width: 0;
+      flex: 1;
+      justify-content: center;
+      padding-inline: 3px;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    & .tabs button::after {
+      display: none;
+    }
+    & .tabs button.active {
+      box-shadow: inset 0 -2px var(--primary);
+    }
+  }
+  :root .page .content:is(.records, .catalogue, .study) .section-head p,
+  :root .page .team:not(:has(.compact-toggle[aria-expanded='true'])) .section-head p {
+    display: none;
+  }
+  :root .page .jobs .section-head {
+    flex-wrap: nowrap;
+  }
+  :root .page .team .section-head .compact-toggle {
+    grid-row: 1;
+  }
+
+  :root .page .content:is(.team, .supplies, .records) {
+    & :is(.grid > .panel, article.panel:not(.attendance), .tabs + .panel) {
+      padding: 9px 11px;
+      gap: 6px;
+      font-size: 13px;
+    }
+    & .panel h3 {
+      font-size: 14px;
+    }
+    & .panel .actions {
+      gap: 5px;
+    }
+    & .panel .p-button {
+      min-height: 34px;
+      font-size: 12px;
+      padding: 5px 8px;
+      gap: 4px;
+    }
+    & .icon-box {
+      width: 30px;
+      height: 30px;
+    }
+    & .panel .row {
+      gap: 6px;
+    }
+    & .metric {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 7px;
+    }
+    & .metric strong {
+      font-size: 19px;
+      line-height: 1.2;
+    }
+    & .grid .grow h3 {
+      display: inline;
+      margin-right: 6px;
+    }
+    & .grid .badge {
+      padding: 1px 6px;
+      font-size: 11px;
+    }
+    & .note {
+      padding: 6px 9px;
+      gap: 6px;
+      font-size: 12px;
+    }
+  }
+  :root .page .team .grid > .panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+    & > .row,
+    & > .between:last-child {
+      grid-column: 1/-1;
+    }
+    & > small {
+      grid-column: 1/-1;
+      grid-row: 3;
+    }
+    & .counts {
+      gap: 6px;
+      font-size: 12px;
+    }
+    & .counts b {
+      font-weight: 550;
+    }
+    & .metric {
+      flex-direction: row-reverse;
+    }
+  }
+  :root .page .records > .panel:has(.record-stats) {
+    padding: 9px 10px;
+    gap: 5px;
+    & h3 {
+      font-size: 13px;
+    }
+    & .record-stats {
+      gap: 3px;
+    }
+    & .record-stats > .metric {
+      flex-direction: column;
+      gap: 3px;
+    }
+    & > small {
+      font-size: 11.5px;
+    }
+  }
+  :root .page .students {
+    --students-table: 450px;
+    & .registrations .p-datatable {
+      gap: 6px;
+    }
+    & .p-datatable :is(td, th) {
+      padding: 7px 5px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    & .p-datatable :is(td, th):first-child {
+      min-width: 125px;
+      white-space: normal;
+    }
+    & .p-datatable .p-datatable-column-header-content {
+      gap: 3px;
+    }
+    & .p-datatable .p-datatable-sort-icon {
+      width: 12px;
+    }
+  }
+  :root .page .lighting {
+    & .levels {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(0, 1fr));
+      gap: 2px;
+    }
+    & .levels button {
+      padding: 0;
+      font-size: 12px;
+      min-width: 0;
+      min-height: 34px;
+      font-variant-numeric: tabular-nums;
+    }
+    & .utility {
+      padding: 2px 9px;
+      row-gap: 0;
+    }
+    & .utility .locate {
+      padding: 3px;
+    }
+    & .utility .switch {
+      min-height: 34px;
+      padding-block: 2px;
+    }
+    & .summary {
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0;
+    }
+  }
+  :root .page[data-page='manage'] .content {
+    & .stack,
+    & .two {
+      gap: 9px;
+    }
+    & article.panel {
+      padding: 11px;
+      gap: 9px;
+    }
+    & .note {
+      padding: 8px;
+    }
+    & .metric-grid {
+      gap: 7px;
+    }
+  }
+  :root .page .catalogue {
+    & .filter-title {
+      display: none;
+    }
+    & .search-panel {
+      gap: 6px;
+      padding: 8px 9px 4px;
+    }
+    & .conditions {
+      gap: 3px;
+    }
+    & .search-panel .states {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.23fr 1fr;
+      gap: 3px;
+    }
+    & .search-panel .states button {
+      font-size: 12px;
+      padding: 4px 2px;
+      min-height: 32px;
+    }
+    & .search-panel .reset,
+    & .search-panel .advanced-btn {
+      min-height: 32px;
+    }
+    & .result-tools {
+      gap: 4px 7px;
+    }
+    & .result-tools .summary {
+      font-size: 11.5px;
+      gap: 4px;
+    }
+    & .summary .refreshing:empty {
+      display: none;
+    }
+    & .result-tools .summary strong {
+      font-size: 13px;
+    }
+    & .display-options {
+      gap: 4px;
+    }
+    & .display-options .p-select {
+      min-height: 34px;
+    }
+    & .display-options .p-select-label {
+      font-size: 12px;
+      padding-block: 6px;
+    }
+    & .display-options .merge {
+      font-size: 12px;
+      gap: 4px;
+    }
+    & .book-grid:not(.book-list) {
+      gap: 7px;
+    }
+    & .book-grid .book.panel {
+      padding: 9px 10px 5px;
+      gap: 5px;
+    }
+    & .book .book-info {
+      gap: 5px;
+    }
+    & .book .loan-count {
+      margin-left: 0;
+    }
+    & .book .versions {
+      padding-inline: 0;
+    }
+    @media (max-width: 360px) {
+      & .book .versions svg {
+        display: none;
+      }
+      & .book .availability {
+        column-gap: 5px;
+      }
+      & .catalogue-body .result-tools .result-view button {
+        padding-inline: 6px;
+      }
+      & .result-tools .summary {
+        font-size: 11px;
+      }
+      & .result-tools .summary strong {
+        font-size: 12px;
+      }
+    }
+    & .book .book-face {
+      gap: 10px;
+      align-items: center;
+    }
+    & .book .cover {
+      width: 54px;
+      height: 76px;
+      padding: 7px 5px;
+    }
+    & .book .cover strong {
+      font-size: 10px;
+      line-height: 1.25;
+    }
+    & .book .cover :is(i, svg) {
+      display: none;
+    }
+    & .book-list .book .metadata {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 5px;
+    }
+    & .book-list .book .metadata small {
+      grid-column: 1/-1;
+    }
+    & .book-list .book .metadata .author {
+      max-width: 38vw;
+    }
+    & .book-list .book .metadata .book-title {
+      align-self: center;
+    }
+    & .book .metadata {
+      gap: 1px;
+      line-height: 1.35;
+      font-size: 13px;
+    }
+    & .book .metadata .book-title {
+      font-size: 15px;
+    }
+    & .book .metadata small,
+    & .book .loan-count {
+      font-size: 11.5px;
+    }
+    & .book .availability {
+      gap: 3px 7px;
+    }
+    & .book :is(.status, .versions) {
+      font-size: 12px;
+      gap: 3px;
+      padding: 2px 4px;
+    }
+    & .book .stock {
+      padding: 4px 0;
+      font-size: 11.5px;
+    }
+    & .book .stock b {
+      font-size: 13px;
+    }
+    & .book .book-actions {
+      padding: 0;
+    }
+    & .book .book-actions :is(.plain, .p-button) {
+      min-height: 34px;
+      padding: 4px 2px;
+      font-size: 12px;
+    }
+  }
+  :root .page .study {
+    & .study-filters {
+      gap: 6px;
+    }
+    & .study-filters .p-select {
+      min-height: 36px;
+    }
+    & .study-filters .p-select-label {
+      padding-block: 7px;
+    }
+    & .study-filters .tabs {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    }
+    & .study-filters .tabs button {
+      padding-inline: 2px;
+    }
+    & .study-filters .choices label {
+      min-height: 34px;
+    }
+    & .study-summary {
+      gap: 5px;
+    }
+    & .study-summary h2 {
+      font-size: 14px;
+    }
+    & .between:has(> .study-summary) {
+      gap: 4px;
+    }
+    & .time-key {
+      font-size: 11.5px;
+      gap: 3px 8px;
+    }
+    & .seat-grid:not(.seat-list) {
+      gap: 7px;
+    }
+    & .seat-grid .resource {
+      gap: 6px;
+      padding: 8px 10px;
+      min-width: 0;
+    }
+    & .resource .resource-heading {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 5px;
+    }
+    & .resource-heading .icon-box {
+      display: none;
+    }
+    & .resource-heading h3 {
+      font-size: 14px;
+    }
+    & .resource-heading small {
+      font-size: 12px;
+    }
+    & .resource-heading small:last-child {
+      max-width: 32vw;
+    }
+    & .resource-heading .between {
+      grid-column: 1/-1;
+    }
+    & .resource-buttons {
+      padding-top: 2px;
+      border: 0;
+    }
+    & .resource-buttons .p-button {
+      min-height: 34px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    /* In list mode, align both actions beside the timeline so the next
+       seat is visible without giving up the day scale or status. */
+    @media (max-width: 560px) {
+      & .seat-list .resource {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 10px;
+        padding: 8px 9px;
+      }
+      & .seat-list .resource-buttons {
+        grid-column: 2;
+        grid-row: 1/3;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 3px;
+        padding: 0;
+      }
+      & .seat-list .resource-buttons .p-button {
+        padding-inline: 6px;
+        gap: 4px;
+        justify-content: center;
+      }
+      & .seat-list .resource-heading h3 {
+        font-size: 13px;
+      }
+      & .seat-list .resource-heading .p-tag {
+        font-size: 11px;
+        padding: 2px 4px;
+      }
+      & .seat-list .resource-heading small:last-child {
+        max-width: 22vw;
+      }
+      & .seat-list .resource-heading small {
+        font-size: 11.5px;
+      }
+    }
+    & .daybar .scale {
+      margin-top: 3px;
+    }
+    & .daybar .strip {
+      height: 10px;
+    }
+  }
+  :root .page .operations {
+    & .section-head .p-button {
+      padding-inline: 6px;
+      gap: 3px;
+    }
+    & .section-head .tools a {
+      white-space: nowrap;
+    }
+    & .dates input {
+      font-size: 12px;
+      padding-inline: 3px;
+    }
+    & .filters {
+      padding: 7px 9px;
+      gap: 6px;
+    }
+    & .panel.trend,
+    & .panel:has(.task-body) {
+      padding: 11px;
+      gap: 7px;
+    }
+  }
+}

@@ -249,13 +249,23 @@ try {
   const rows = page.locator('.history-list tbody tr')
   await page.goto(root + '/admin/tasks')
   await page.locator('.task-card').waitFor()
+  const tabBoxes = () =>
+    page.locator('.task-tabs button').evaluateAll((items) =>
+      items.map((el) => {
+        const r = el.getBoundingClientRect()
+        return [r.x, r.y, r.width, r.height]
+      }),
+    )
+  const desktopTabs = await tabBoxes()
   const completed = await delay('tasks?', (q) => q.get('state') === '已完成')
   await button('已完成', page.locator('.tabs')).click()
   await page.getByText('正在加载任务列表…').waitFor()
   assert.equal(await page.locator('.task-card').count(), 0)
+  assert.deepEqual(await tabBoxes(), desktopTabs)
   await completed.unblock()
   await rows.first().waitFor()
   assert.equal(await rows.count(), 48)
+  assert.deepEqual(await tabBoxes(), desktopTabs)
   const viewport = page.locator('.page')
   const scroll = () => viewport.evaluate((e) => e.scrollTop)
   await viewport.evaluate((e) => (e.scrollTop = 1000))
@@ -372,10 +382,55 @@ try {
   await page.setViewportSize({ width: 320, height: 740 })
   assert.equal(await page.locator('.jobs .tabs button').count(), 6)
   assert.ok(await fits('.jobs .tabs'))
+  await page.locator('.task-card').first().waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  const narrowTabs = await tabBoxes()
+  const searchBox = await page.locator('.job-search').boundingBox()
+  assert.ok(searchBox.height <= 48, '手机任务搜索和来源应在同一行')
+  assert.ok((await page.locator('.task-card').first().boundingBox()).height < 150)
+  await choose('任务来源', '人工业务')
+  await page.locator('.task-results[aria-busy=false]').waitFor()
+  const pendingHistory = await delay('tasks?', (q) => q.get('state') === '已完成')
+  await button('已完成', page.locator('.tabs')).click()
+  await page.getByText('正在加载任务列表…').waitFor()
+  assert.deepEqual(await tabBoxes(), narrowTabs)
+  await pendingHistory.unblock()
+  await rows.first().waitFor()
+  assert.deepEqual(await tabBoxes(), narrowTabs)
+  assert.equal(await page.locator('.history-tools input[type=date]').first().isVisible(), false)
+  await button('筛选排序').click()
+  assert.ok(await fits('.history-tools'))
+  assert.ok(await page.locator('.history-tools input[type=date]').first().isVisible())
+  await button('筛选排序').click()
+  for (const i of [5, 1, 2, 3, 0]) {
+    await page.locator('.task-tabs button').nth(i).click()
+    await page.locator('.task-results[aria-busy=false]').waitFor()
+    assert.deepEqual(await tabBoxes(), narrowTabs)
+  }
   await page.goto(root + '/admin/map?floor=F06')
   await page.locator('.floor-list[data-ink]').waitFor()
   assert.ok(await fits('.floor-list'))
   assert.equal(await page.locator('.floor-list [aria-current]').innerText(), 'F06')
+  await button('地图信息图层').click()
+  const layer = button('供电服务', page.locator('.lens-grid'))
+  await layer.click()
+  assert.equal(await layer.getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(
+    await layer.evaluate((el) => [
+      getComputedStyle(el).borderRadius,
+      getComputedStyle(el, '::before').width,
+    ]),
+    ['0px', '4px'],
+  )
+  assert.ok(await fits('.layer-panel'))
+  await page.keyboard.press('Escape')
+  await page.locator('.zone-list button').first().click()
+  await page.locator('.place-title').waitFor()
+  assert.ok(
+    await page
+      .locator('.inspector')
+      .evaluate((el) => el.getAnimations({ subtree: true }).every((a) => a.id !== 'ef-detail-row')),
+  )
   await page.setViewportSize({ width: 1440, height: 850 })
   await page.goto(root + '/admin/stats')
   assert.deepEqual(await edges(), taskWidth)
@@ -386,6 +441,14 @@ try {
   assert.ok(await fits('.page'))
   assert.ok(await page.locator('.advanced-btn').evaluate((e) => e.offsetHeight < 60))
   await page.goto(root + '/student/study')
+  const more = button('更多筛选')
+  await more.click()
+  assert.ok(await fits('.filter-grid'))
+  const seatType = page.getByRole('combobox', { name: '座位类型' })
+  assert.ok(await seatType.isVisible())
+  await button('收起筛选').click()
+  assert.equal(await seatType.isVisible(), false)
+  assert.ok(await page.locator('.available-only').isVisible())
   const date = page.getByRole('combobox', { name: '预约日期', exact: true })
   await date.click()
   const popup = page.locator('.p-select-overlay')

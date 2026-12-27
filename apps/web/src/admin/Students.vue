@@ -91,13 +91,14 @@ async function correct() {
       <DataTable
         v-else-if="tab !== '未到纠正'"
         :value="visible"
+        data-key="id"
         v-model:first="first"
         paginator
         :always-show-paginator="false"
         :rows="12"
         :page-link-size="3"
         scrollable
-        table-style="min-width:620px"
+        table-style="min-width:var(--students-table,620px)"
       >
         <Column header="学生" field="name" sortable
           ><template #body="{ data }"
@@ -132,6 +133,7 @@ async function correct() {
       <DataTable
         v-else
         :value="misses"
+        data-key="id"
         v-model:first="first"
         paginator
         :always-show-paginator="false"

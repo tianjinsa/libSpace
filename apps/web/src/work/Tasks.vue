@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
+import { vIndicator } from '../endfield/indicator'
 import { computed, ref, watch, reactive, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -14,6 +16,7 @@ import {
   Route,
   UserRound,
   Search,
+  ListFilter,
   Flag,
   Check,
   BookOpen,
@@ -62,10 +65,14 @@ type TaskDraft = {
   list: boolean
   scroll: number
   detailScroll: number
+  attendanceOpen: boolean
+  filtersOpen: boolean
 }
 const saved: TaskDraft | undefined = history.state?.taskDraft
 const draft = saved && saved.owner === a.user?.id && saved.role === a.role ? saved : undefined
 const restoring = ref(!!draft)
+const attendanceOpen = ref(draft?.attendanceOpen ?? false)
+const filtersOpen = ref(draft?.filtersOpen ?? false)
 const tabs = ['进行中', '待接收', '等待转派', '等待协助', '已完成', '全部']
 const fromStats = a.role === 'admin' && r.query.from === 'stats'
 let openReportTask = fromStats && typeof r.query.id === 'string' && !draft
@@ -75,6 +82,15 @@ function returnToStats() {
   else void router.replace(a.link('stats'))
 }
 const completed = computed(() => tab.value === '已完成')
+const jobs = ref<HTMLElement>()
+const retainedScroll = ref(0)
+function chooseTab(next: string) {
+  if (next === tab.value) return
+  // A short or empty list must not clamp the page's scroll position and move
+  // the controls out from under the pointer, especially below staff attendance.
+  retainedScroll.value = jobs.value?.closest('.page')?.scrollTop ?? 0
+  tab.value = next
+}
 const historyList = useListView('history')
 if (draft) historyList.value = draft.list
 function reportDate(value: unknown) {
@@ -89,6 +105,9 @@ const kind = ref(draft?.kind ?? (fromStats ? (taskKinds.find((k) => k === r.quer
   after = ref(draft?.after ?? reportDate(r.query.after)),
   before = ref(draft?.before ?? reportDate(r.query.before)),
   order = ref(draft?.order ?? 'latest')
+const historyFilters = computed(
+  () => [kind.value, after.value, before.value, order.value !== 'latest'].filter(Boolean).length,
+)
 const orders = Object.entries(taskOrders).map(([id, label]) => ({ id, label }))
 const kinds = ['全部类型', ...taskKinds].map((label, i) => ({ id: i ? label : '', label }))
 const invalidRange = computed(
@@ -142,6 +161,17 @@ const { info, loading, failed, load, me, name, stock } = useWork(
   undefined,
   () => (opened.value ? current.value : restoring.value ? draft!.current : ''),
 )
+// The server counts these two queues before applying state, paging and
+// history filters. Only keep their values while the search and source match.
+type QueueCounts = { query: string; source: string; waiting: number; transfers: number }
+const queues = computed<QueueCounts | undefined>((previous) => {
+  if (failed.value || invalidRange.value) return
+  const query = q.value
+  const source = origin.value
+  if (loading.value)
+    return previous?.query === query && previous.source === source ? previous : undefined
+  return { query, source, waiting: info.value.waiting, transfers: info.value.transfers }
+})
 function resetHistory() {
   kind.value = after.value = before.value = q.value = ''
   order.value = 'latest'
@@ -246,6 +276,8 @@ function locateTask(id: string) {
     page: page.value,
     current: current.value,
     list: historyList.value,
+    attendanceOpen: attendanceOpen.value,
+    filtersOpen: filtersOpen.value,
     scroll: document.querySelector('.page')?.scrollTop ?? 0,
     detailScroll: document.querySelector('.work-dialog .p-dialog-content')?.scrollTop ?? 0,
   }
@@ -386,32 +418,35 @@ watch(opened, (open) => {
 })
 </script>
 <template>
-  <section class="content jobs paged">
+  <section
+    ref="jobs"
+    class="content jobs paged"
+    :style="{ minHeight: retainedScroll ? 'calc(100% + ' + retainedScroll + 'px)' : undefined }"
+  >
     <div class="section-head">
       <div>
         <div class="actions">
           <PageTitle section="Work orders">{{ admin ? '后勤任务' : '我的任务' }}</PageTitle>
           <Button v-if="fromStats" text size="small" @click="returnToStats">返回统计</Button>
         </div>
-        <p>
-          {{
-            completed
-              ? '按完成时间查找任务，可查看工作报告、执行记录和位置。'
-              : admin
-                ? '管理全馆派单、转派与执行记录。'
-                : activeTask
-                  ? '当前正在处理 ' + activeTask.target + ' 的' + activeTask.kind + '任务。'
-                  : '按优先级与更新时间查看待办。'
-          }}
-        </p>
+        <p>{{ admin ? '管理全馆派单、转派与执行记录。' : '按优先级与更新时间查看待办。' }}</p>
       </div>
       <Button v-if="admin" @click="showCreate = true"><Plus />新建任务</Button>
-      <Tag v-else-if="me" :value="me.duty" />
+      <div v-else-if="me" class="row gap6">
+        <Tag :value="me.duty" />
+        <CompactToggle v-model="attendanceOpen" aria-controls="my-attendance">考勤打卡</CompactToggle>
+      </div>
     </div>
-    <AttendancePanel v-if="!admin && me" :workers="info.workers" :me="me" />
+    <AttendancePanel
+      v-if="!admin && me"
+      id="my-attendance"
+      :class="{ 'compact-hidden': !attendanceOpen }"
+      :workers="info.workers"
+      :me="me"
+    />
     <div v-if="!admin && me" class="between wrap workload">
       <b>未完成 {{ me.pending }} 项 · 执行中 {{ me.active }} 项</b>
-      <small
+      <small :class="{ 'compact-hidden': !attendanceOpen }"
         >{{
           ['休息', '下班'].includes(me.duty)
             ? '已停止自动接单，原任务保留。'
@@ -419,37 +454,61 @@ watch(opened, (open) => {
         }}临时无法处理时可在详情申请转派。</small
       >
     </div>
-    <div v-if="recent" class="note between wrap undo-banner">
-      <span>{{ recent.target }} · 已{{ recent.lastAction }}</span>
-      <Button size="small" text :disabled="a.pending" @click="rollback(recent)"><Undo2 />撤回</Button>
-    </div>
-    <div class="row wrap job-search">
+    <div class="row job-search">
       <div class="search grow">
         <Search /><InputText
           v-model="q"
           type="search"
           maxlength="120"
-          placeholder="搜索任务、位置编号、负责人或报告"
+          placeholder="任务、位置、负责人或报告"
+          title="搜索任务、位置编号、负责人或报告"
           aria-label="任务搜索"
         />
       </div>
       <Select
-        v-if="admin || completed || origin !== '全部来源'"
         v-model="origin"
         :options="['全部来源', '人工业务', '仿真业务']"
         aria-label="任务来源"
-      />
-      <ResultView v-if="completed" v-model="historyList" />
+        class="source-filter"
+        :class="{ filtered: origin !== '全部来源' }"
+        :title="'任务来源 · ' + origin"
+        :overlay-style="{ width: '124px' }"
+      >
+        <template #value>
+          <span class="source-label">{{ origin }}</span>
+          <span class="source-short"><ListFilter aria-hidden="true" />{{ origin.slice(0, 2) }}</span>
+        </template>
+      </Select>
     </div>
-    <div class="tabs">
-      <button v-for="t in tabs" :key="t" :class="{ active: tab === t }" @click="tab = t">
+    <div v-indicator class="tabs task-tabs" role="group" aria-label="任务状态">
+      <button
+        v-for="t in tabs"
+        :key="t"
+        type="button"
+        :aria-pressed="tab === t"
+        :class="{ active: tab === t }"
+        @click="chooseTab(t)"
+      >
         {{ t }}
-        <span v-if="t === '待接收' && !loading && !failed && !invalidRange">{{
-          info.waiting
-        }}</span><span v-if="t === '等待转派' && info.transfers">{{ info.transfers }}</span>
+        <span v-if="t === '待接收' && queues" class="queue-count" :title="String(queues.waiting)">{{
+          queues.waiting > 99 ? '99+' : queues.waiting
+        }}</span>
+        <span
+          v-if="t === '等待转派' && queues?.transfers"
+          class="queue-count"
+          :title="String(queues.transfers)"
+          >{{ queues.transfers > 99 ? '99+' : queues.transfers }}</span
+        >
       </button>
     </div>
-    <div v-if="completed" class="history-tools">
+    <div v-if="recent" class="note between wrap undo-banner">
+      <span>{{ recent.target }} · 已{{ recent.lastAction }}</span>
+      <Button size="small" text :disabled="a.pending" @click="rollback(recent)"><Undo2 />撤回</Button>
+    </div>
+    <p v-if="!admin && activeTask" class="muted">
+      当前正在处理 {{ activeTask.target }} 的{{ activeTask.kind }}任务。
+    </p>
+    <div v-if="completed" class="history-tools" :class="{ 'show-filters': filtersOpen }">
       <Select
         v-model="kind"
         placeholder="全部类型"
@@ -460,12 +519,8 @@ watch(opened, (open) => {
       />
       <div class="date-pair">
         <label
-          >完成日期<input
-            v-model="after"
-            aria-label="完成起日"
-            type="date"
-            min="1970-01-02"
-            max="9999-12-31"
+          ><span class="date-label">完成日期<span class="mobile-zone"> · 北京时间</span></span
+          ><input v-model="after" aria-label="完成起日" type="date" min="1970-01-02" max="9999-12-31"
         /></label>
         <span>至</span>
         <input v-model="before" aria-label="完成止日" type="date" min="1970-01-02" max="9999-12-31" />
@@ -477,10 +532,18 @@ watch(opened, (open) => {
         option-value="id"
         aria-label="任务排序"
       />
-      <Button text size="small" @click="resetHistory">重置</Button>
-      <small v-if="!loading && !failed && !invalidRange" class="history-count"
-        >{{ info.total.toLocaleString() }} 条 · 北京时间</small
-      >
+      <div class="history-options row">
+        <CompactToggle v-model="filtersOpen"
+          >筛选排序{{ historyFilters ? ' · ' + historyFilters : '' }}</CompactToggle
+        >
+        <Button class="reset-history" text size="small" @click="resetHistory">重置</Button>
+        <small class="history-count"
+          ><template v-if="!loading && !failed && !invalidRange"
+            >{{ info.total.toLocaleString() }} 条<span class="desktop-zone"> · 北京时间</span></template
+          ></small
+        >
+        <ResultView v-model="historyList" />
+      </div>
     </div>
     <div ref="results" class="task-results" :aria-busy="loading">
       <div v-if="invalidRange" class="note warn" role="alert">完成起日不能晚于止日。</div>
@@ -498,7 +561,7 @@ watch(opened, (open) => {
           class="panel task-card"
           :class="{ running: t.status === '执行中' }"
         >
-          <div class="between">
+          <div class="between job-meta">
             <div class="row gap6">
               <Tag
                 :value="t.status"
@@ -530,7 +593,10 @@ watch(opened, (open) => {
             <ChevronRight />
           </button>
           <div class="row wrap muted task-loc">
-            <MapPin />{{ nameOf(t.target) }} <span class="grow"></span><Clock3 /><span
+            <MapPin /><span class="grow location-name" :title="nameOf(t.target)">{{
+              nameOf(t.target)
+            }}</span
+            ><Clock3 /><span
               :class="{ bad: a.now > t.due && !['已完成', '已取消'].includes(t.status) }"
               >{{
                 t.status === '已完成'
@@ -539,7 +605,7 @@ watch(opened, (open) => {
               }}</span
             >
           </div>
-          <div class="actions">
+          <div class="actions job-actions">
             <Button v-if="!admin && main(t)" :disabled="a.pending || !canWork" @click="run(t, main(t))"
               ><Play v-if="['开始', '继续'].includes(main(t))" /><Check v-else />{{ main(t) }}</Button
             >
@@ -555,9 +621,10 @@ watch(opened, (open) => {
               ><Undo2 />撤回</Button
             >
             <span class="grow"></span
-            ><Button outlined severity="secondary" @click="view(t)">{{
-              ['已完成', '已取消'].includes(t.status) ? '查看详情' : admin ? '查看与调度' : '详情'
-            }}</Button>
+            ><Button outlined severity="secondary" class="view-job" @click="view(t)">
+              {{ ['已完成', '已取消'].includes(t.status) ? '查看详情' : admin ? '查看与调度' : '详情' }}
+              <ChevronRight aria-hidden="true" />
+            </Button>
           </div>
         </article>
       </div>
@@ -776,17 +843,41 @@ watch(opened, (open) => {
   <Report v-model="targetReport" />
 </template>
 <style scoped>
-@media (max-width: 570px) {
-  .jobs .tabs {
-    display: grid;
+.jobs {
+  overflow-anchor: none;
+}
+.jobs .task-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 116px));
+  gap: 3px;
+}
+.jobs .task-tabs button {
+  min-width: 0;
+  padding-inline: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.queue-count {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 3px;
+  line-height: 1.5;
+  font-size: 12px;
+  margin-left: 4px;
+  color: var(--primary);
+  background: var(--soft);
+  border-radius: 5px;
+}
+@media (max-width: 700px) {
+  .jobs .task-tabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-    border: none;
   }
-  .jobs .tabs button {
-    min-width: 0;
-    padding: 8px 2px;
+  .jobs .task-tabs button {
+    padding-block: 8px;
     font-size: 13px;
+  }
+  .jobs .task-tabs button .queue-count {
+    font-size: 11px;
+    margin-left: 2px;
   }
 }
 .history-tools,
@@ -820,9 +911,19 @@ watch(opened, (open) => {
 .date-pair input:focus-visible {
   outline: 2px solid var(--primary);
 }
-.history-count {
+.history-options {
   margin-left: auto;
+}
+.history-count {
+  min-width: 10em;
   font-variant-numeric: tabular-nums;
+}
+.source-short,
+.mobile-zone {
+  display: none;
+}
+.job-search input {
+  text-overflow: ellipsis;
 }
 .task-results {
   display: flex;
@@ -833,38 +934,106 @@ watch(opened, (open) => {
   position: sticky;
   top: 38%;
 }
-@media (max-width: 610px) {
-  .job-search .search {
-    flex-basis: 100%;
-  }
+@media (max-width: 700px) {
   .job-search {
-    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .job-search .source-filter {
+    flex: none;
+    width: 68px;
+    min-height: 40px;
+    align-items: center;
+  }
+  .source-label,
+  .source-filter :deep(.p-select-dropdown),
+  .desktop-zone {
+    display: none;
+  }
+  .job-search .source-filter :deep(.p-select-label) {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+  .source-short {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .source-short svg {
+    width: 17px;
+    height: 17px;
+  }
+  .filtered .source-short {
+    color: var(--primary);
+    font-weight: 650;
+  }
+  .history-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 8px;
   }
   .history-tools > .p-select:first-child {
     min-width: 0;
   }
+  .history-tools:not(.show-filters) > :not(.history-options),
+  .history-tools:not(.show-filters) .reset-history {
+    display: none;
+  }
+  .history-tools.show-filters .history-count {
+    display: none;
+  }
+  .history-tools .reset-history {
+    padding-inline: 5px;
+  }
+  .history-options {
+    grid-row: 1;
+  }
   .date-pair {
+    grid-column: 1/-1;
     order: 1;
-    width: 100%;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 5px;
   }
   .date-pair label {
     display: contents;
   }
-  .date-pair input {
-    flex: 1;
-    width: 0;
-    padding-inline: 4px;
+  .date-label {
+    grid-column: 1/-1;
+    font-size: 12px;
   }
-  .history-tools {
-    gap: 8px;
+  .mobile-zone {
+    display: inline;
+  }
+  .date-pair input {
+    width: 100%;
+    padding-inline: 4px;
+    font-size: 12px;
   }
   .history-tools :deep(.p-select-label) {
     font-size: 13px;
     padding-inline: 8px;
   }
-  .history-tools .history-count {
+  .history-options {
+    grid-column: 1/-1;
     order: 2;
+    width: 100%;
+    gap: 6px;
+  }
+  .history-count {
+    min-width: 0;
+    white-space: nowrap;
+  }
+  @media (max-width: 360px) {
+    .history-options .compact-toggle {
+      padding-inline: 4px;
+      font-size: 12px;
+      gap: 2px;
+    }
+  }
+  .history-options .result-view {
+    margin-left: auto;
   }
 }
 .workload {
@@ -931,15 +1100,114 @@ watch(opened, (open) => {
 .task-card .p-button {
   padding-inline: 13px;
 }
-@media (max-width: 410px) {
-  .task-card .actions {
-    gap: 6px;
-  }
-  .task-card .p-button {
-    padding-inline: 9px;
-  }
-  .task-card .actions .grow {
+.view-job > svg {
+  display: none;
+}
+.location-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .jobs .section-head p,
+  .job-title > svg,
+  .job-actions .grow {
     display: none;
+  }
+  .workload b {
+    font-size: 12px;
+  }
+  .task-grid {
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jobs .task-grid.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jobs .task-grid .panel.task-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 6px;
+    padding: 9px 11px;
+  }
+  .task-card > * {
+    grid-column: 1/-1;
+    min-width: 0;
+  }
+  .job-meta {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .job-meta .row {
+    gap: 4px;
+  }
+  .job-meta .p-tag {
+    padding: 1px 5px;
+    font-size: 11px;
+  }
+  .job-meta small {
+    font-size: 11.5px;
+  }
+  .job-meta svg,
+  .task-loc svg {
+    width: 13px;
+    height: 13px;
+  }
+  .job-title h3 {
+    padding: 0;
+    line-height: 1.4;
+    font-size: 14px;
+  }
+  .job-title p {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .job-title p:not(.warning) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .task-card .task-loc {
+    padding: 0;
+    gap: 4px;
+    flex-wrap: nowrap;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    border: none;
+  }
+  .task-loc > span:last-child {
+    white-space: nowrap;
+  }
+  .task-card .job-actions {
+    gap: 5px;
+    align-self: center;
+  }
+  .task-card .job-actions .p-button {
+    font-size: 12px;
+    min-height: 34px;
+    padding: 4px 8px;
+    gap: 3px;
+  }
+  .task-card .job-actions .view-job {
+    margin-left: auto;
+    color: var(--primary);
+    background: transparent;
+    box-shadow: none;
+    border: 0;
+    padding-inline: 3px;
+  }
+  .view-job > svg {
+    display: block;
+    width: 13px;
+    height: 13px;
+  }
+  /* When details is the only action, it fits beside the title. Keep
+     staff workflow actions together on their own touch-friendly line. */
+  .task-card:has(.view-job:only-of-type) .job-title {
+    grid-column: 1;
+  }
+  .job-actions:has(.view-job:only-of-type) {
+    grid-area: 2 / 2;
   }
 }
 </style>

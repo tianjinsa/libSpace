@@ -47,13 +47,7 @@
     height: 12px;
     width: 18%;
     margin-left: auto;
-    background: linear-gradient(
-      to right,
-      #191919 34%,
-      #858585 34% 57%,
-      #cfcfcf 57% 73%,
-      var(--primary) 73%
-    );
+    background: var(--ef-register);
   }
   & .login-box {
     flex: none;
@@ -168,7 +162,14 @@
     width: 100%;
     align-items: center;
     justify-content: flex-end;
-    background: #d9d9d9;
+    background:
+      linear-gradient(
+        90deg,
+        var(--primary) 4px,
+        transparent 4px calc(100% - 24px),
+        #dedede calc(100% - 18px)
+      ),
+      var(--ef-ruling), #dedede;
   }
   & .ef-slot svg {
     width: 18px;
@@ -257,6 +258,11 @@
   }
   & .rail nav::before {
     box-shadow: inset 4px 0 var(--primary);
+  }
+  & .rail:not(.compact) nav {
+    --ef-indicator:
+      linear-gradient(90deg, var(--ef-band) calc(100% - 60px), transparent), var(--ef-hatch),
+      var(--ef-band);
   }
   & .rail nav small {
     display: flex;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { ref } from 'vue'
 import MultiSelect from 'primevue/multiselect'
@@ -32,18 +33,26 @@ async function save() {
   )
     selected.value = undefined
 }
+const attendanceOpen = ref(false)
 </script>
 <template>
-  <div class="content">
+  <div class="content team">
     <div class="section-head">
       <div>
         <PageTitle section="Staff">人员调度</PageTitle>
         <p>按能力匹配，优先分配给可接单且负载较低的人员。工作量单位为预计工作点数。</p>
       </div>
+      <CompactToggle v-if="!loading && !failed" v-model="attendanceOpen" aria-controls="team-attendance"
+        >考勤统计</CompactToggle
+      >
     </div>
     <RequestState v-if="loading || failed" label="工作人员" :failed="failed" @retry="load" />
     <template v-else>
-      <AttendancePanel :workers="info.workers" />
+      <AttendancePanel
+        id="team-attendance"
+        :class="{ 'compact-hidden': !attendanceOpen }"
+        :workers="info.workers"
+      />
       <template v-for="bot in [0, 1]" :key="bot">
         <h2>{{ bot ? '仿真工作人员' : '工作人员' }}</h2>
         <div class="grid">
@@ -61,14 +70,14 @@ async function save() {
                 "
               />
             </div>
-            <div class="actions">
+            <div class="actions skills">
               <span v-for="skill in w.skills.split(',')" :key="skill" class="badge">{{ skill }}</span>
             </div>
             <small v-if="!bot"
               >常规下班 {{ clockLabel(w.endMinute) }}
               {{ w.started && w.untilAt ? ' · 本班至 ' + formatTime(w.untilAt) : ' · 未在岗' }}</small
             >
-            <div class="between">
+            <div class="between counts">
               <b>未完成 {{ w.pending }} 项</b><small>执行中 {{ w.active }} 项</small>
             </div>
             <div class="between">

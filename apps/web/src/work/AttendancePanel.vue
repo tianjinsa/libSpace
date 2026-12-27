@@ -5,6 +5,7 @@ import { useQuery } from '../components/useQuery'
 import { CalendarCheck, Clock3, ChevronRight } from 'lucide-vue-next'
 import { useApp, formatTime, minute, libraryDay, type Attendance } from '../store'
 import { clockLabel, dutyText, type Worker } from './data'
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{ workers: Worker[]; me?: Worker }>()
 const a = useApp()
 const employee = computed(() => a.role === 'staff')
@@ -48,7 +49,7 @@ async function punch(action: string) {
 }
 </script>
 <template>
-  <article class="panel attendance">
+  <article class="panel attendance" v-bind="$attrs">
     <div class="between wrap">
       <h2 class="row">
         <CalendarCheck class="primary" />{{ employee ? '我的考勤' : '考勤与任务统计' }}

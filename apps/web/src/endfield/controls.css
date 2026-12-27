@@ -279,10 +279,14 @@
     --ef-over: #535353;
     --ef-down: #202020;
     color: #fff;
-    background: var(--ef-button);
+    background: var(--ef-hatch-light), var(--ef-button);
+    background-size: 12px 12px;
     border-color: transparent;
+    transition:
+      background-color var(--ef-fast),
+      background-position var(--ef-fast) ease-out;
     &:enabled:active {
-      background: var(--ef-down);
+      background-color: var(--ef-down);
       transition-duration: 50ms;
     }
   }
@@ -314,12 +318,12 @@
     --ef-down: #00418f;
   }
   & .p-button.p-button-outlined:not(.p-button-danger, .p-button-warn, .p-button-success) {
-    background: var(--ef-field, var(--ef-inset));
+    background: var(--ef-print) center / 5px 5px var(--ef-field, var(--ef-inset));
     border-color: var(--line);
     color: var(--ink);
   }
   & :is(.page, .inspector) .p-button-outlined.p-button-secondary {
-    background-color: #e8e8e8;
+    background-color: #ededed;
   }
   & .p-button-text:not(.p-button-danger, .p-button-warn, .p-button-success) {
     color: var(--ink);
@@ -540,7 +544,8 @@
         .p-button-help,
         .p-button-contrast
       ):enabled:hover:not(:active) {
-      background: var(--ef-over);
+      background-color: var(--ef-over);
+      background-position: 6px 0;
     }
     &
       .p-button.p-button-outlined:not(

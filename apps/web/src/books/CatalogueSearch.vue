@@ -127,14 +127,15 @@ const categories = computed(() => choices('category')),
         </button>
       </div>
       <h3 class="filter-caption">分类与楼层</h3>
-      <div class="facets">
+      <div class="facets" :class="{ 'with-facets': expanded || form.category || form.floor }">
         <button
           class="plain advanced-btn"
           :aria-expanded="expanded"
           aria-controls="book-advanced"
           @click="emit('toggle')"
         >
-          <ChevronDown />{{ expanded ? '收起高级检索' : '高级检索'
+          <ChevronDown /><span v-if="!expanded" class="facet-label">分类与</span
+          >{{ expanded ? '收起高级检索' : '高级检索'
           }}<span v-if="activeCount">({{ activeCount }})</span>
         </button>
         <Select
@@ -852,6 +853,39 @@ const categories = computed(() => choices('category')),
   .display-options {
     width: 100%;
     justify-content: space-between;
+  }
+}
+.facet-label {
+  display: none;
+}
+@media (max-width: 700px) {
+  .search-panel .facet-label {
+    display: inline;
+  }
+  .search-panel .facets:not(.with-facets) .p-select {
+    display: none;
+  }
+  .search-panel .facets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .search-panel .facets .p-select {
+    width: 100%;
+  }
+  .search-panel .facets .advanced-btn {
+    justify-self: start;
+    grid-column: 1;
+    grid-row: 1;
+    padding: 4px 0;
+    gap: 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .search-panel .facets .reset {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
   }
 }
 </style>

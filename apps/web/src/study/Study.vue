@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { computed, ref, watch, nextTick, type Ref } from 'vue'
 import { useQuery } from '../components/useQuery'
@@ -55,6 +56,15 @@ const room = ref(initial?.kind === 'room'),
   people = ref(1),
   first = ref(0)
 const design = ref('')
+const filtersOpen = ref(false)
+const extraFilters = computed(
+  () =>
+    [
+      zone.value,
+      healthy.value,
+      ...(room.value ? [people.value !== 1] : [design.value, floor.value, power.value]),
+    ].filter(Boolean).length,
+)
 const list = useListView('study')
 const pageSize = 12
 const page = computed({
@@ -75,6 +85,7 @@ if (draft) {
   people.value = draft.people
   first.value = draft.first
   design.value = draft.design
+  filtersOpen.value = draft.filtersOpen ?? false
 }
 function locate(id: string) {
   const studyDraft = {
@@ -89,6 +100,7 @@ function locate(id: string) {
     people: people.value,
     first: first.value,
     design: design.value,
+    filtersOpen: filtersOpen.value,
     start: start.value,
     duration: duration.value,
     selected: selected.value?.id,
@@ -364,7 +376,7 @@ async function confirm() {
     <div v-if="restriction" class="note danger">
       因未到次数达到限制，暂时无法预约。{{ formatTime(me!.stats.banUntil) }} 恢复资格。
     </div>
-    <section class="panel">
+    <section class="panel study-filters" :class="{ 'show-filters': filtersOpen }">
       <div class="tabs">
         <button class="row" :class="{ active: !room }" @click="tab(false)"><Armchair />自习座位</button>
         <button class="row" :class="{ active: room }" @click="tab(true)">
@@ -380,14 +392,23 @@ async function confirm() {
             option-value="value"
             option-disabled="disabled"
             aria-label="预约日期"
-        /></label>
+            :overlay-style="{ width: '128px' }"
+          >
+            <template #value
+              ><span class="date-long">{{ dayLabel(date, today) }}</span
+              ><span class="date-short">{{ dayLabel(date, today).slice(-5) }}</span></template
+            >
+          </Select></label
+        >
         <label
-          >开始时间<Select
+          ><span>开始时间<span class="mobile-clock"> · 北京</span></span
+          ><Select
             v-model="start"
             :options="starts"
             option-label="label"
             option-value="value"
             aria-label="开始时间"
+            :overlay-style="{ width: '100px' }"
             scroll-height="240px"
         /></label>
         <label
@@ -396,7 +417,15 @@ async function confirm() {
             :options="durations"
             option-label="label"
             option-value="value"
-        /></label>
+            aria-label="使用时长"
+            :overlay-style="{ width: '150px' }"
+          >
+            <template #value
+              ><span class="duration-long">{{ durations.find((d) => d.value === duration)?.label }}</span
+              ><span class="duration-short">{{ duration }} 分钟</span></template
+            >
+          </Select></label
+        >
         <label v-if="!room"
           >所在楼层<Select
             v-model="floor"
@@ -430,7 +459,11 @@ async function confirm() {
         />
         <label v-if="!room" class="inline"><ToggleSwitch v-model="power" />需要电源</label>
         <label class="inline"><ToggleSwitch v-model="healthy" />环境正常</label>
-        <label class="inline"><ToggleSwitch v-model="available" />仅看空闲</label>
+        <label class="inline available-only"><ToggleSwitch v-model="available" />仅看空闲</label>
+        <CompactToggle v-model="filtersOpen"
+          >{{ filtersOpen ? '收起筛选' : '更多筛选'
+          }}{{ extraFilters ? ' · ' + extraFilters : '' }}</CompactToggle
+        >
         <div class="grow"></div>
         <small class="row"
           ><Clock3 />{{ dayLabel(date, today) }} · {{ rangeLabel(start, times.to) }}（北京时间）</small
@@ -612,6 +645,77 @@ async function confirm() {
   <Report v-model="report" />
 </template>
 <style scoped>
+.duration-short,
+.date-short,
+.mobile-clock {
+  display: none;
+}
+@media (min-width: 380px) and (max-width: 700px) {
+  .study .study-filters .mobile-clock {
+    display: inline;
+  }
+}
+@media (max-width: 700px) {
+  .study .study-filters .filter-grid {
+    grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.92fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+  .study-filters .filter-grid label {
+    min-width: 0;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .study-filters .filter-grid :deep(.p-select-label) {
+    padding-inline: 6px 0;
+    font-size: 13px;
+  }
+  .study-filters .filter-grid :deep(.p-select-dropdown) {
+    width: 22px;
+  }
+  .study-filters:not(.show-filters) .filter-grid > label:nth-child(n + 4),
+  .study-filters:not(.show-filters) .choices > :not(.available-only, .compact-toggle),
+  .study-filters .duration-long {
+    display: none;
+  }
+  .study-filters .duration-short {
+    display: inline;
+  }
+  .study-filters .filter-grid > label:last-child {
+    grid-column: 2/-1;
+  }
+  .study-filters .choices {
+    gap: 5px 12px;
+  }
+  .study-filters .choices .grow {
+    display: none;
+  }
+  .choices .compact-toggle {
+    margin-left: auto;
+  }
+  .study-filters .style-pick {
+    max-width: 100%;
+  }
+  .study-filters .choices small {
+    font-size: 12px;
+  }
+  .study-filters .filter-grid :deep(.p-inputnumber-input) {
+    width: 100%;
+    min-width: 0;
+  }
+}
+@media (max-width: 370px) {
+  .study-filters .date-short {
+    display: inline;
+  }
+  .study-filters .date-long {
+    display: none;
+  }
+  .study .study-filters .filter-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr) minmax(0, 1.1fr);
+    gap: 4px;
+  }
+}
+
 .reservation {
   gap: 12px;
 }
