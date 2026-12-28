@@ -63,6 +63,7 @@ async function seed(reset: boolean) {
     if (reset)
       for (const name of [
         'book_flow',
+        'clock_out_review',
         'schedule_change',
         'schedule',
         'shift',
@@ -93,7 +94,11 @@ async function seed(reset: boolean) {
         'world',
       ])
         await exec(c, 'DELETE FROM ??', ['ls_' + name])
-    if (reset) await exec(c, 'UPDATE ls_shift_default SET startMinute=480,endMinute=1320 WHERE id=1')
+    if (reset)
+      await exec(
+        c,
+        'UPDATE ls_shift_default SET startMinute=480,endMinute=1320,lateGraceMinutes=DEFAULT,earlyStartMinute=DEFAULT,requirePunchScan=DEFAULT WHERE id=1',
+      )
     async function addReaders() {
       const ids = new Set(
         (await rows<{ id: string }>(c, "SELECT id FROM ls_user WHERE id LIKE 'sim%'")).map((u) => u.id),

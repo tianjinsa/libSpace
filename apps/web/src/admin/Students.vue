@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ExportCsv from '../components/ExportCsv.vue'
+import TerminalSettings from './TerminalSettings.vue'
 import { csvText, csvTime } from '../../../../packages/shared/csv'
 import PageTitle from '../components/PageTitle.vue'
 import { ref, computed, watch } from 'vue'
@@ -65,7 +66,9 @@ function exportBehavior() {
 }
 async function openPolicy() {
   try {
-    policy.value = (await a.api<{ world: World }>('control')).world.policy
+    const { period, threshold, warning, banDays } = (await a.api<{ world: World }>('control')).world
+      .policy
+    policy.value = { period, threshold, warning, banDays }
     edit.value = true
   } catch (e) {
     a.error(e)
@@ -97,7 +100,10 @@ async function correct() {
           >签到情况，处理系统异常造成的未到记录。
         </p>
       </div>
-      <Button outlined @click="openPolicy"><Settings2 />管理规则</Button>
+      <div class="actions">
+        <TerminalSettings />
+        <Button outlined size="small" @click="openPolicy"><Settings2 />管理规则</Button>
+      </div>
     </div>
     <div class="tabs">
       <button

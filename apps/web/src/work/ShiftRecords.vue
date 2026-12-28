@@ -10,11 +10,13 @@ import {
   X,
   Users,
   ClipboardList,
+  ChevronRight,
 } from 'lucide-vue-next'
 import {
   attendancePageSize,
   workPosts,
   shiftStates,
+  reviewKinds,
   shiftKinds,
   changeKinds,
   shiftTimes,
@@ -35,13 +37,19 @@ import LedgerDates from '../trace/LedgerDates.vue'
 import { vIndicator } from '../endfield/indicator'
 import { midnight } from '../admin/report'
 import { clockLabel } from './data'
+import LeaveReview from './LeaveReview.vue'
 
 const a = useApp(),
   r = useRoute(),
   router = useRouter()
 const admin = a.role === 'admin'
 const staff = computed(() => (admin ? String(r.query.staff || '') : ''))
-const changes = ref(false),
+const tabs = ['打卡记录', '下班待审', '排班变更'] as const
+const title = ref<(typeof tabs)[number]>('打卡记录'),
+  changes = computed(() => title.value === '排班变更'),
+  pendingOnly = computed(() => title.value === '下班待审'),
+  pendingReviews = ref(0),
+  reviewId = ref(''),
   page = ref(1),
   total = ref(0),
   expanded = ref(false)
@@ -52,7 +60,11 @@ const options = (label: string, values: readonly string[]) => [
   ...values.map((value) => ({ label: value, value })),
 ]
 const posts = options('全部岗位', workPosts),
-  states = options('全部状态', shiftStates)
+  states = options(
+    '全部状态',
+    shiftStates.filter((state) => !admin || state !== '待审核'),
+  ),
+  reasons = options('全部事由', reviewKinds)
 const kinds = computed(() =>
   changes.value ? options('全部变更', changeKinds) : options('全部班次', shiftKinds),
 )
@@ -60,14 +72,13 @@ const order = [
   { label: '最新在前', value: 'desc' },
   { label: '最早在前', value: 'asc' },
 ]
-const title = computed(() => (changes.value ? '排班变更' : '打卡记录'))
 const more = computed(
   () => [filters.kind, filters.state, filters.after || filters.before].filter(Boolean).length,
 )
 const invalid = computed(() => !!filters.after && !!filters.before && filters.after > filters.before)
-function switchTab(toChanges: boolean) {
-  if (changes.value === toChanges) return
-  changes.value = toChanges
+function switchTab(tab: (typeof tabs)[number]) {
+  if (title.value === tab) return
+  title.value = tab
   filters.kind = filters.state = ''
 }
 function selectStaff(id: string) {
@@ -83,7 +94,7 @@ function reset() {
   Object.assign(filters, defaults)
   if (staff.value) void router.replace(a.link('attendance'))
 }
-watch([filters, changes, staff], () => {
+watch([filters, title, staff], () => {
   page.value = 1
   total.value = 0
 })
@@ -95,6 +106,10 @@ const path = computed(() => {
   })
   const { after, before, ...text } = filters
   for (const [key, val] of Object.entries(text)) if (val.trim()) params.set(key, val.trim())
+  if (pendingOnly.value) {
+    params.set('state', '待审核')
+    if (filters.state) params.set('reviewKind', filters.state)
+  }
   if (staff.value) params.set('staff', staff.value)
   if (after) params.set('from', String(midnight(after)))
   if (before) params.set('until', String(midnight(before) + day))
@@ -109,6 +124,7 @@ useResultArea('resultArea', () => loading.value)
 watch(data, (d) => {
   if (d) {
     total.value = d.total
+    pendingReviews.value = d.pendingReviews
     page.value = Math.min(page.value, Math.max(1, Math.ceil(d.total / attendancePageSize)))
   }
 })
@@ -119,6 +135,9 @@ function duration(ms: number) {
 }
 const status = (s: AttendanceShift) => s.reason || (s.resting ? '休息' : '在岗')
 const shifts = computed(() => data.value?.shifts.map((s) => ({ ...s, ...shiftTimes(s, a.now) })) ?? [])
+const selected = computed(() => data.value?.shifts.find((s) => s.id === reviewId.value))
+const arriving = (s: AttendanceShift) =>
+  s.resumed ? '恢复上班' : s.isLate ? '迟到' : s.plannedStart && s.started < s.plannedStart ? '提前' : ''
 const plan = (s: AttendanceShift) =>
   s.plannedStart
     ? traceTime(s.plannedStart).slice(11, 16) + ' – ' + traceTime(s.planned).slice(11, 16)
@@ -126,7 +145,15 @@ const plan = (s: AttendanceShift) =>
 const labels = computed(() =>
   changes.value
     ? ['员工 / 工号', '工作岗位', '变更事项', '生效班段', '变更时间', '操作人']
-    : ['员工 / 工号', '工作岗位', '班次 / 计划', '实际上班', '实际下班', '净工时 / 休息', '状态'],
+    : [
+        '员工 / 工号',
+        '工作岗位',
+        '班次 / 计划',
+        '实际上班',
+        '实际下班',
+        pendingOnly.value ? '事由 / 原因' : '净工时 / 休息',
+        '状态 / 审核',
+      ],
 )
 </script>
 <template>
@@ -139,13 +166,19 @@ const labels = computed(() =>
     </div>
     <div v-if="admin" class="tabs" v-indicator>
       <button
-        v-for="(label, i) in ['打卡记录', '排班变更']"
+        v-for="label in tabs"
         :key="label"
-        :aria-pressed="changes === !!i"
-        :class="{ active: changes === !!i }"
-        @click="switchTab(!!i)"
+        :aria-pressed="title === label"
+        :class="{ active: title === label }"
+        @click="switchTab(label)"
       >
         {{ label }}
+        <span
+          v-if="label === '下班待审' && pendingReviews"
+          class="review-count"
+          :title="staff ? '该员工全部待审记录' : '全馆全部待审记录'"
+          >{{ pendingReviews }}</span
+        >
       </button>
     </div>
     <section class="ledger" :aria-label="title">
@@ -179,11 +212,11 @@ const labels = computed(() =>
         <Select
           v-if="!changes"
           v-model="filters.state"
-          placeholder="全部状态"
-          :options="states"
+          :placeholder="pendingOnly ? '全部事由' : '全部状态'"
+          :options="pendingOnly ? reasons : states"
           option-label="label"
           option-value="value"
-          aria-label="考勤状态"
+          :aria-label="pendingOnly ? '审核事由' : '考勤状态'"
           :class="{ collapsed: !expanded }"
         />
         <Button
@@ -226,7 +259,13 @@ const labels = computed(() =>
         <div v-else-if="!data.total" class="empty">
           <Inbox />暂无匹配的{{ title }}<Button text @click="reset">重置筛选</Button>
         </div>
-        <div v-else class="ledger-table" role="table" :aria-label="title" :class="{ changes }">
+        <div
+          v-else
+          class="ledger-table"
+          role="table"
+          :aria-label="title"
+          :class="{ changes, 'pending-only': pendingOnly }"
+        >
           <div role="row" class="ledger-row labels">
             <span role="columnheader" v-for="l in labels" :key="l">{{ l }}</span>
           </div>
@@ -253,10 +292,16 @@ const labels = computed(() =>
                 ><small v-if="s.previousPost">原岗 · {{ s.previousPost }}</small></span
               >
               <span role="cell" class="start"
-                ><b>{{ clockLabel(s.startMinute) }} – {{ clockLabel(s.endMinute) }}</b></span
+                ><b>{{ clockLabel(s.startMinute) }} – {{ clockLabel(s.endMinute) }}</b>
+                <small v-if="s.earlyStartMinute != null && s.lateGraceMinutes != null"
+                  >分界 {{ clockLabel(s.earlyStartMinute) }} · 宽限 {{ s.lateGraceMinutes }} 分</small
+                ></span
               >
               <span role="cell" class="end"
-                ><time>{{ traceTime(s.created) }}</time></span
+                ><time>{{ traceTime(s.created) }}</time
+                ><small v-if="s.requirePunchScan != null">{{
+                  s.requirePunchScan ? '上下班需扫码' : '直接打卡'
+                }}</small></span
               >
               <span role="cell" class="actor"
                 ><b title="操作人">{{ s.actorName }}</b
@@ -290,22 +335,50 @@ const labels = computed(() =>
               >
               <span role="cell" class="start"
                 ><time>{{ traceTime(s.started).slice(0, 10) }}</time
-                ><b>{{ traceTime(s.started).slice(11) }}</b></span
+                ><b>{{ traceTime(s.started).slice(11) }}{{ s.inScanned ? ' · 扫码' : '' }}</b>
+                <small v-if="arriving(s)" :class="{ 'late-mark': s.isLate }"
+                  >{{ arriving(s)
+                  }}<template v-if="s.isLate"> · 宽限 {{ s.lateGraceMinutes }} 分</template></small
+                ></span
               >
               <span role="cell" class="end"
                 ><template v-if="s.ended"
                   ><time>{{ traceTime(s.ended).slice(0, 10) }}</time
-                  ><b>{{ traceTime(s.ended).slice(11) }}</b></template
+                  ><b>{{ traceTime(s.ended).slice(11) }}{{ s.outScanned ? ' · 扫码' : '' }}</b></template
                 ><template v-else
                   ><b>未下班</b><small>预计 {{ traceTime(s.untilAt).slice(5, 16) }}</small></template
                 ></span
               >
-              <span role="cell" class="hours"
+              <span v-if="pendingOnly" role="cell" class="hours review-summary">
+                <b
+                  >{{ s.reviewKind
+                  }}{{ s.reviewKind === '早退' ? ' ' + duration(s.planned - s.ended!) : '' }}</b
+                >
+                <small :title="s.reviewReason || ''">{{ s.reviewReason }}</small>
+              </span>
+              <span v-else role="cell" class="hours"
                 ><b>{{ duration(s.workMs) }}</b
                 ><small>休息 {{ duration(s.restMs) }}</small></span
               >
               <span role="cell" class="result"
+                ><button
+                  v-if="s.reviewDecision"
+                  type="button"
+                  class="review-link"
+                  :class="{
+                    pending: s.reviewDecision === '待审核',
+                    unreasonable: s.reviewDecision === '不合理',
+                  }"
+                  @click="reviewId = s.id"
+                >
+                  {{
+                    admin && s.reviewDecision === '待审核'
+                      ? '审核' + s.reviewKind
+                      : s.reviewKind + ' · ' + s.reviewDecision
+                  }}
+                  <ChevronRight /></button
                 ><Tag
+                  v-else
                   :value="status(s)"
                   :severity="s.ended ? 'secondary' : s.resting ? 'warn' : 'success'"
                 /><small v-if="s.stopped || s.untilAt > s.planned">{{
@@ -328,6 +401,13 @@ const labels = computed(() =>
         :total="total"
       />
     </section>
+    <LeaveReview
+      v-if="selected"
+      :key="selected.id"
+      :record="selected"
+      @close="reviewId = ''"
+      @refresh="load"
+    />
   </section>
 </template>
 <style scoped src="../trace/ledger.css"></style>
@@ -394,6 +474,41 @@ const labels = computed(() =>
 }
 .ledger-entry .result small {
   white-space: normal;
+}
+.ledger-entry .late-mark {
+  color: #b45309;
+  font-weight: 650;
+}
+.review-count {
+  font-variant-numeric: tabular-nums;
+  color: #92400e;
+  background: #fff0cf;
+  padding: 1px 5px;
+  font-size: 12px;
+}
+.review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 1px;
+  color: #08735c;
+  font-size: 13px;
+  font-weight: 600;
+  border: 0;
+  background: none;
+}
+.review-link.pending {
+  color: var(--primary);
+}
+.review-link.unreasonable {
+  color: #b91c1c;
+}
+.review-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.review-link svg {
+  width: 14px;
+  height: 14px;
 }
 .ledger-entry b {
   font-weight: 550;
@@ -501,6 +616,12 @@ const labels = computed(() =>
   .hours::before {
     content: '净工时';
   }
+  .review-summary::before {
+    content: '事由';
+  }
+  .ledger-entry .review-summary small {
+    display: none;
+  }
   .result {
     max-width: 116px;
     justify-self: end;
@@ -534,6 +655,16 @@ const labels = computed(() =>
   }
   .archive .tabs button {
     flex: 1;
+    min-width: 0;
+    padding-inline: 3px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .archive .tabs button::after {
+    display: none;
+  }
+  .archive .tabs {
+    gap: 2px;
   }
 }
 </style>

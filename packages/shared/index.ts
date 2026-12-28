@@ -7,11 +7,31 @@ export const roles: Record<Role, string> = {
 }
 export type User = { id: string; name: string; role: Role; skills: string; duty: string; bot: number }
 export const workPosts = ['图书管理', '设施维修', '环境保洁', '场馆巡检', '未设置'] as const
-export const shiftStates = ['在岗', '休息', '打卡下班', '到点下班', '加班结束'] as const
+export const reviewDecisions = ['合理', '不合理'] as const
+export const reviewKinds = ['早退', '未扫码下班'] as const
+export type ReviewKind = (typeof reviewKinds)[number]
+export type ReviewDecision = (typeof reviewDecisions)[number]
+export const shiftStates = [
+  '在岗',
+  '休息',
+  '打卡下班',
+  '到点下班',
+  '延时下班',
+  '加班结束',
+  '迟到',
+  ...reviewKinds,
+  '待审核',
+  '审核合理',
+  '审核不合理',
+] as const
 export const shiftKinds = ['全馆班次', '个人班次', '单独加班', '历史班次'] as const
 export const changeKinds = ['全馆班次', '个人班次', '恢复全馆', '岗位调整'] as const
 export type WorkHours = { startMinute: number; endMinute: number }
+export type ClockPolicy = { lateGraceMinutes: number; earlyStartMinute: number }
 export type ScheduleChange = WorkHours & {
+  requirePunchScan: number | null
+  lateGraceMinutes: number | null
+  earlyStartMinute: number | null
   id: number
   kind: string
   userId: string | null
@@ -25,9 +45,24 @@ export type AttendancePerson = {
   currentPost: string | null
 }
 export type AttendanceChange = ScheduleChange & AttendancePerson & { previousPost: string | null }
-export type AttendanceShift = Shift & AttendancePerson
-export type AttendanceHistory = { total: number; shifts: AttendanceShift[]; changes: AttendanceChange[] }
+export type AttendanceShift = Shift &
+  AttendancePerson & {
+    reviewKind: ReviewKind | null
+    reviewReason: string | null
+    reviewDecision: '待审核' | ReviewDecision | null
+    reviewer: string | null
+    reviewerName: string | null
+    reviewedAt: number | null
+    reviewNote: string | null
+  }
+export type AttendanceHistory = {
+  total: number
+  pendingReviews: number
+  shifts: AttendanceShift[]
+  changes: AttendanceChange[]
+}
 export type AttendanceQuery = {
+  reviewKind?: string
   staff?: string
   from?: number
   until?: number
@@ -52,7 +87,13 @@ export function shiftTimes(s: Shift, now: number) {
 }
 export const attendancePageSize = 20
 export type Shift = {
+  inScanned: number | null
+  outScanned: number | null
   plannedStart: number | null
+  lateGraceMinutes: number | null
+  earlyStartMinute: number | null
+  resumed: number
+  isLate: number | null
   scheduleKind: string | null
   id: string
   userId: string
@@ -68,6 +109,8 @@ export type Shift = {
 }
 export type StaffTotals = {
   userId: string
+  late: number
+  early: number
   accepted: number
   finished: number
   onTime: number
@@ -76,7 +119,14 @@ export type StaffTotals = {
   extraMs: number
   shifts: number
 }
-export type Attendance = { totals: StaffTotals[]; history: Shift[]; from: number; at: number }
+export type DelayedClockOut = { shiftId: string; planned: number; expires: number }
+export type Attendance = {
+  totals: StaffTotals[]
+  history: Shift[]
+  from: number
+  at: number
+  delayedClockOut: DelayedClockOut | null
+}
 export const minute = 60_000,
   day = 1440 * minute
 export const bookingStep = 15 * minute
@@ -84,6 +134,22 @@ export const bookingWindow = 7 * day
 // LibSpace uses the library's calendar day even if the server or reader is in a different time zone.
 export const libraryOffset = 480 * minute
 export const libraryDay = (t: number) => Math.floor((t + libraryOffset) / day) * day - libraryOffset
+// Both the UI and the server use the worker's own schedule, on Beijing time.
+// An individual shift starting before the library cutoff always opens on time.
+export function punchWindow(now: number, hours: WorkHours & ClockPolicy) {
+  const today = libraryDay(now)
+  const start = today + hours.startMinute * minute
+  const close = today + hours.endMinute * minute
+  const opens = Math.min(start, today + hours.earlyStartMinute * minute)
+  return {
+    start,
+    close,
+    opens,
+    lateAfter: start + hours.lateGraceMinutes * minute,
+    mode: now < opens || now >= close ? '加班' : now < start ? '提前' : '常规',
+    nextOpen: now < opens ? opens : opens + day,
+  } as const
+}
 export function bookingBounds(now: number) {
   return {
     first: Math.ceil(now / bookingStep) * bookingStep,
@@ -186,7 +252,9 @@ export function bookingStatus(b: Pick<Booking, 'starts' | 'status'>, now = Date.
   if (b.status === '已签到' && now >= b.starts) return '使用中'
   return b.status
 }
+export const terminalInterval = { min: 5, max: 300, default: 30 } as const
 export interface Policy {
+  terminalSeconds?: number
   period: number
   threshold: number
   warning: number

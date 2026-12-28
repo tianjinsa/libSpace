@@ -460,6 +460,7 @@ watch(opened, (open) => {
       :class="{ 'compact-hidden': !attendanceOpen }"
       :workers="info.workers"
       :me="me"
+      @changed="load"
     />
     <div v-if="!admin && me" class="between wrap workload">
       <b>未完成 {{ me.pending }} 项 · 执行中 {{ me.active }} 项</b>

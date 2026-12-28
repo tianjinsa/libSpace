@@ -128,9 +128,12 @@ try {
   await release.click()
   await release.waitFor({ state: 'hidden' })
   active = undefined
+  await w.locator('#my-attendance').waitFor({ state: 'attached' })
+  if (!(await w.locator('#my-attendance').isVisible())) await button(w, '考勤打卡').click()
   await w.getByText('我的考勤').waitFor()
-  if (await button(w, '打卡上班').isVisible()) {
-    await button(w, '打卡上班').click()
+  const clockIn = w.getByRole('button', { name: /^(提前)?打卡上班$|^恢复上班$/ })
+  if ((await clockIn.isVisible()) && !(await button(w, '打卡下班').isVisible())) {
+    await clockIn.click()
     await button(w, '打卡下班').waitFor()
     punched = true
   }
@@ -167,6 +170,7 @@ try {
   try {
     if (punched && (await button(w, '打卡下班').isVisible())) {
       await button(w, '打卡下班').click()
+      await w.getByLabel('早退原因', { exact: true }).fill('本地验收结束，演示任务已完成')
       await button(w, '确认下班').click()
       await button(w, '打卡下班').waitFor({ state: 'hidden' })
     }

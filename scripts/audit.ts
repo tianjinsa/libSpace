@@ -12,6 +12,12 @@ try {
       "SELECT COUNT(*) n FROM ls_booking a JOIN ls_booking b ON a.id<b.id AND a.starts<b.ends AND a.ends>b.starts AND (a.target=b.target OR a.userId=b.userId) WHERE a.status IN ('已预约','已签到') AND b.status IN ('已预约','已签到')",
     同一馆员并行执行多单:
       "SELECT COUNT(*) n FROM (SELECT assignee FROM ls_task WHERE status='执行中' GROUP BY assignee HAVING COUNT(*)>1) a",
+    下班审核与班次不符: `SELECT COUNT(*) n FROM ls_shift s LEFT JOIN ls_clock_out_review e ON e.shiftId=s.id
+      LEFT JOIN ls_user u ON u.id=e.reviewer
+      WHERE (s.lateGraceMinutes IS NOT NULL AND s.ended<s.planned AND e.shiftId IS NULL)
+        OR (e.shiftId IS NOT NULL AND (s.ended IS NULL OR s.outScanned IS NULL OR s.outScanned<>0
+            OR s.reason NOT IN ('打卡下班','延时下班') OR (e.kind='早退')<>(s.ended<s.planned)))
+        OR (e.reviewer IS NOT NULL AND (u.role<>'admin' OR e.reviewedAt<s.ended))`,
     借阅和副本状态不一致:
       "SELECT COUNT(*) n FROM ls_copy c LEFT JOIN ls_loan l ON l.activeCopy=c.id WHERE (c.status='已借出')<>(l.id IS NOT NULL)",
     在架副本超过分配格数:

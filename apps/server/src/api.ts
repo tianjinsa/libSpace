@@ -30,6 +30,7 @@ import {
   schedule,
   endDueShifts,
   globalSchedule,
+  reviewClockOut,
   shiftRecords,
 } from './attendance'
 import { resetVisits } from './traffic'
@@ -38,6 +39,9 @@ import { Type as T } from '@sinclair/typebox'
 import type { TSchema, Static } from '@sinclair/typebox'
 import {
   workPosts,
+  terminalInterval,
+  reviewDecisions,
+  reviewKinds,
   shiftStates,
   shiftKinds,
   changeKinds,
@@ -62,16 +66,8 @@ import { db, ensure, exec, insert, notice, one, rows, transaction, world, public
 import { digest, token, verify } from './security'
 import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
-import {
-  missedQuery,
-  cancelAffected,
-  checkIn,
-  correct,
-  issueCode,
-  release,
-  reserve,
-  statistics,
-} from './study'
+import { missedQuery, cancelAffected, checkIn, correct, release, reserve, statistics } from './study'
+import { lockTerminal, terminalCode } from './terminal'
 import {
   overview,
   personal,
@@ -213,6 +209,10 @@ export function register(app: FastifyInstance, publish: Publish) {
     return { ok: true }
   })
   const kioskSessions = new Map<string, number>()
+  function revokeTerminal(session: string) {
+    lockTerminal(session)
+    kioskSessions.delete(session)
+  }
   app.post(
     '/api/terminal/unlock',
     { config: limited, schema: { body: obj({ pin: str(64) }) } },
@@ -224,26 +224,34 @@ export function register(app: FastifyInstance, publish: Publish) {
         403,
       )
       const key = token()
-      if (kioskSessions.size >= 32) kioskSessions.delete(kioskSessions.keys().next().value!)
+      if (kioskSessions.size >= 32) revokeTerminal(kioskSessions.keys().next().value!)
       kioskSessions.set(digest(key), Date.now() + day / 2)
       return { token: key }
     },
   )
   app.post('/api/terminal/lock', async (req) => {
-    kioskSessions.delete(digest(bearer(req)))
+    revokeTerminal(digest(bearer(req)))
     return { ok: true }
+  })
+  app.get('/api/terminal/settings', async (req) => {
+    await current(req, admin)
+    const { policy } = await world(db)
+    return { seconds: policy.terminalSeconds ?? terminalInterval.default }
   })
   app.get(
     '/api/terminal/code',
-    { config: { rateLimit: { max: 20, timeWindow: 60000 } } },
+    { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
     async (req, reply) => {
-      ensure((kioskSessions.get(digest(bearer(req))) ?? 0) > Date.now(), '请先授权公共终端', 403)
+      const session = digest(bearer(req))
+      const expires = kioskSessions.get(session)
+      ensure(expires && expires > Date.now(), '请先授权公共终端', 403)
       const w = await world(db)
       const { effects } = await import('../../../packages/algorithms')
       const { availability } = await import('./context')
       ensure(!effects(terminal, await availability(db, w)).blocked, '签到终端暂停服务')
       reply.header('Cache-Control', 'no-store')
-      return issueCode()
+      ensure(kioskSessions.has(session) && expires > Date.now(), '请先授权公共终端', 403)
+      return terminalCode(session, expires, Date.now(), w.policy.terminalSeconds)
     },
   )
   app.get(
@@ -438,6 +446,8 @@ export function register(app: FastifyInstance, publish: Publish) {
             ? w
             : {
                 ...w,
+                shiftId: undefined,
+                isLate: undefined,
                 started: null,
                 planned: null,
                 untilAt: null,
@@ -951,8 +961,21 @@ export function register(app: FastifyInstance, publish: Publish) {
   mutation(
     'punch',
     staff,
-    obj({ action: choice(['上班', '下班', '加班', '休息', '返岗']), minutes: opt(num(15, 240)) }),
-    (ctx, b) => punch(ctx, b.action, b.minutes),
+    obj({
+      action: choice(['上班', '下班', '加班', '休息', '返岗']),
+      minutes: opt(num(15, 240)),
+      reviewReason: optionalText(300),
+      withoutScan: opt(T.Boolean()),
+      shiftId: opt(id),
+      scanToken: opt(str(32)),
+    }),
+    (ctx, b) => punch(ctx, b.action, b),
+  )
+  mutation(
+    'attendance/review',
+    admin,
+    obj({ shiftId: id, decision: choice([...reviewDecisions]), note: optionalText(300) }),
+    reviewClockOut,
   )
   app.get(
     '/api/attendance/history',
@@ -965,6 +988,7 @@ export function register(app: FastifyInstance, publish: Publish) {
           post: opt(choice([...workPosts])),
           kind: opt(choice([...new Set([...shiftKinds, ...changeKinds])])),
           state: opt(choice([...shiftStates])),
+          reviewKind: opt(choice([...reviewKinds])),
           order: opt(choice(['asc', 'desc'])),
           from: opt(num(0, 8640000000000000)),
           until: opt(num(1, 8640000000000000)),
@@ -979,6 +1003,7 @@ export function register(app: FastifyInstance, publish: Publish) {
       const u = (await current(req, changes ? admin : back))!
       const filters = {
         changes,
+        reviewKind: q.reviewKind,
         q: q.q,
         post: q.post,
         kind: q.kind,
@@ -1001,7 +1026,13 @@ export function register(app: FastifyInstance, publish: Publish) {
   mutation(
     'shift-default',
     admin,
-    obj({ startMinute: num(0, 1438), endMinute: num(1, 1439) }),
+    obj({
+      startMinute: num(0, 1438),
+      endMinute: num(1, 1439),
+      lateGraceMinutes: opt(num(0, 1439)),
+      earlyStartMinute: opt(num(0, 1439)),
+      requirePunchScan: opt(T.Boolean()),
+    }),
     globalSchedule,
   )
   mutation(
@@ -1022,12 +1053,23 @@ export function register(app: FastifyInstance, publish: Publish) {
     (ctx, b) => schedule(ctx, b),
   )
   mutation(
+    'terminal/settings',
+    admin,
+    obj({ seconds: num(terminalInterval.min, terminalInterval.max) }),
+    async (ctx, b) => {
+      ctx.w.policy.terminalSeconds = b.seconds
+      change(ctx, 'terminal')
+    },
+  )
+  mutation(
     'policy',
     admin,
     obj({ period: num(1, 90), warning: num(1, 10), threshold: num(1, 15), banDays: num(1, 30) }),
     async (ctx, b) => {
       ensure(b.warning <= b.threshold, '提醒阈值不能高于限制阈值')
-      ctx.w.policy = b
+      // Reservation edits must not overwrite a concurrently changed terminal interval.
+      const { period, warning, threshold, banDays } = b
+      Object.assign(ctx.w.policy, { period, warning, threshold, banDays })
       change(ctx, 'study')
     },
   )

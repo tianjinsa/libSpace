@@ -1,5 +1,5 @@
 import { hour, taskKinds, placementPresets } from '../../../packages/shared'
-import type { Task, User } from '../../../packages/shared'
+import type { Task, User, ClockPolicy, WorkHours } from '../../../packages/shared'
 import { dispatch, skillFor } from '../../../packages/algorithms'
 import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
@@ -8,23 +8,27 @@ import type { Conn } from './db'
 export const unfinished = "status NOT IN ('已完成','已取消')"
 export async function workers(c: Conn, now = Date.now()) {
   return rows<
-    User & {
-      load: number
-      active: number
-      pending: number
-      started: number | null
-      planned: number | null
-      untilAt: number | null
-      startMinute: number
-      endMinute: number
-      defaultStart: number
-      defaultEnd: number
-      independent: number
-    }
+    User &
+      WorkHours &
+      ClockPolicy & {
+        load: number
+        active: number
+        pending: number
+        shiftId: string | null
+        isLate: number | null
+        requirePunchScan: number
+        started: number | null
+        planned: number | null
+        untilAt: number | null
+        defaultStart: number
+        defaultEnd: number
+        independent: number
+      }
   >(
     c,
     `SELECT u.id,u.name,u.skills,u.role,u.bot,u.workPost,
     CASE WHEN u.bot=0 AND (s.id IS NULL OR s.untilAt<=?) THEN '下班' ELSE u.duty END duty,
+    s.id shiftId,s.isLate,d.lateGraceMinutes,d.earlyStartMinute,d.requirePunchScan,
     s.started,s.planned,s.untilAt,COALESCE(sc.endMinute,d.endMinute) endMinute,COALESCE(sc.startMinute,d.startMinute) startMinute,
     d.startMinute defaultStart,d.endMinute defaultEnd,sc.userId IS NOT NULL independent,
     COUNT(t.id) AS pending, COALESCE(SUM(t.weight),0) AS \`load\`,COALESCE(SUM(t.status='执行中'),0) AS active

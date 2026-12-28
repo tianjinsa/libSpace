@@ -45,12 +45,18 @@ test('批次分摊、部分退库、结单撤回、供应商查询及借阅遗�
       skills: ['维修'],
       workPost: '设施维修',
     }
-    await globalSchedule(admin, { startMinute: 480, endMinute: 1200 })
+    await globalSchedule(admin, {
+      startMinute: 480,
+      endMinute: 1200,
+      earlyStartMinute: 240,
+      lateGraceMinutes: 5,
+      requirePunchScan: false,
+    })
     await schedule(admin, personalHours)
     await globalSchedule(admin, { startMinute: 510, endMinute: 1230 })
-    worker.now = today + 550 * minute
+    worker.now = today + 239 * minute
     await expect(punch(worker, '上班')).rejects.toThrow(/尚未/)
-    worker.now += 5 * minute
+    worker.now = today + 555 * minute
     await punch(worker, '上班')
     await schedule(admin, { ...personalHours, inherit: true })
     expect((await workers(c)).find((w) => w.id === who)).toMatchObject({
@@ -60,7 +66,7 @@ test('批次分摊、部分退库、结单撤回、供应商查询及借阅遗�
       planned: today + 1080 * minute,
     })
     worker.now += 30 * minute
-    await punch(worker, '下班')
+    await punch(worker, '下班', { reviewReason: '临时外出，已交接' })
     expect(
       await shiftRecords(c, { staff: who, page: 1, from: today, until: today + day }),
     ).toMatchObject({

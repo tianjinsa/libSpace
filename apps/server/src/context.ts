@@ -4,7 +4,7 @@ import { ancestors, byId, scopes, visible, sameLift } from '../../../packages/sp
 import { effects } from '../../../packages/algorithms'
 import { rows, ensure } from './db'
 import type { Conn } from './db'
-export type Topic = OverviewTopic | 'issues' | 'attendance' | 'sim' | 'supplies' | 'trace'
+export type Topic = OverviewTopic | 'issues' | 'attendance' | 'sim' | 'supplies' | 'trace' | 'terminal'
 export type VisitRequest = Visit & { booking?: string; earliest?: number; returnTime?: number }
 export type Context = {
   c: PoolConnection

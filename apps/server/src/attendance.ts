@@ -1,5 +1,10 @@
 import {
   attendancePageSize,
+  reviewDecisions,
+  reviewKinds,
+  punchWindow,
+  terminal,
+  type ClockPolicy,
   type WorkHours,
   type AttendanceHistory,
   type AttendanceQuery,
@@ -12,20 +17,24 @@ import {
   type Shift,
   type StaffTotals,
   type Attendance,
+  type DelayedClockOut,
   type Task,
 } from '../../../packages/shared'
 import { ensure, exec, insert, notice, one, rows, uid, type Conn } from './db'
-import { change, type Context } from './context'
+import { change, requireOpen, type Context } from './context'
+import { validPunchScan } from './terminal'
 import { csvTime, type CsvColumns } from '../../../packages/shared/csv'
 import { assignPending } from './dispatch'
 
 const readShift = (c: Conn, id: string) =>
   one<Shift>(c, 'SELECT * FROM ls_shift WHERE activeUser=?', [id])
 async function workHours(c: Conn, id: string) {
-  const hours = await one<WorkHours & { independent: number; workPost: string }>(
+  const hours = await one<
+    WorkHours & ClockPolicy & { independent: number; workPost: string; requirePunchScan: number }
+  >(
     c,
     `SELECT COALESCE(s.startMinute,d.startMinute) startMinute,COALESCE(s.endMinute,d.endMinute) endMinute,
-   COALESCE(u.workPost,'未设置') workPost, s.userId IS NOT NULL independent
+   d.lateGraceMinutes,d.earlyStartMinute,d.requirePunchScan, COALESCE(u.workPost,'未设置') workPost, s.userId IS NOT NULL independent
     FROM ls_shift_default d JOIN ls_user u ON u.id=? LEFT JOIN ls_schedule s ON s.userId=u.id WHERE d.id=1`,
     [id],
   )
@@ -73,10 +82,16 @@ async function pauseWork(ctx: Context, id: string, reason: string, at: number) {
   return tasks.length
 }
 
-async function finish(ctx: Context, s: Shift, reason: string, at = ctx.now) {
+async function finish(
+  ctx: Context,
+  s: Shift,
+  reason: string,
+  at: number,
+  outScanned: number | null = null,
+) {
   const stopped = await pauseWork(ctx, s.userId, reason, at)
   await exec(ctx.c, 'UPDATE ls_shift SET ? WHERE id=?', [
-    { ...rest(s, at), ended: at, reason, stopped },
+    { ...rest(s, at), ended: at, reason, stopped, outScanned },
     s.id,
   ])
   await exec(ctx.c, "UPDATE ls_user SET duty='下班' WHERE id=?", [s.userId])
@@ -96,6 +111,31 @@ export async function ensureOnDuty(ctx: Context) {
   ensure(!s.resting, '请先结束休息')
 }
 
+// The scheduler still stops work on time. A staff member who actually stayed
+// can confirm the end of the most recent shift until the next clock-in window.
+// Do not search past another shift or let a later start overlap this interval.
+async function delayedClockOut(c: Conn, id: string, now: number): Promise<DelayedClockOut | null> {
+  const s = await one<Shift>(
+    c,
+    'SELECT id,planned,plannedStart,ended,reason,earlyStartMinute FROM ls_shift WHERE userId=? ORDER BY started DESC,id DESC LIMIT 1',
+    [id],
+  )
+  if (
+    !s ||
+    s.reason !== '到点下班' ||
+    s.ended !== s.planned ||
+    s.plannedStart == null ||
+    s.earlyStartMinute == null ||
+    s.planned > now
+  )
+    return null
+  const expires = Math.min(s.plannedStart, libraryDay(s.planned) + s.earlyStartMinute * minute) + day
+  if (now >= expires) return null
+  const current = punchWindow(now, await workHours(c, id))
+  if (current.mode !== '加班' || (current.opens > s.planned && now >= current.opens)) return null
+  return { shiftId: s.id, planned: s.planned, expires: Math.min(expires, current.nextOpen) }
+}
+
 // This projection is refreshed in the same transaction as an operation,
 // reassignment or undo. Accepted jobs stay distinct from jobs awaiting acceptance.
 export async function refreshDuties(ctx: Context) {
@@ -111,53 +151,174 @@ export async function refreshDuties(ctx: Context) {
   )
   change(ctx, 'attendance')
 }
-export async function punch(ctx: Context, action: string, minutes = 60) {
+type PunchInput = {
+  minutes?: number
+  reviewReason?: string
+  withoutScan?: boolean
+  shiftId?: string
+  scanToken?: string
+}
+type Hours = Awaited<ReturnType<typeof workHours>>
+
+async function verifyPunch(ctx: Context, hours: Hours, input: PunchInput) {
+  if (!hours.requirePunchScan) return 0
+  ensure(
+    validPunchScan(input.scanToken ?? '', ctx.now, ctx.w.policy.terminalSeconds),
+    '请扫描公共终端当前的签到二维码，旧码或手输数字无效',
+    400,
+  )
+  await requireOpen(ctx, terminal)
+  return 1
+}
+
+async function arrive(ctx: Context, hours: Hours, extra: boolean, input: PunchInput) {
   const {
     c,
     now,
     user: { id },
   } = ctx
+  const minutes = input.minutes ?? 60
+  const scan = await verifyPunch(ctx, hours, input)
+  let isLate = false,
+    resumed = false
+  const { start, close, mode, nextOpen } = punchWindow(now, hours)
+  ensure(!extra || mode === '加班', '当前可打卡上班，不能单独开启加班')
+  ensure(
+    extra || mode !== '加班',
+    now < start ? '尚未到提前打卡时间，可选择加班' : '已过今日下班时间，可选择加班',
+  )
+  // Returning after a recorded early departure starts a new work interval.
+  // Keep the first arrival verdict and do not count the off-site gap as work.
+  if (!extra)
+    resumed = !!(await one(
+      c,
+      `SELECT 1 FROM ls_shift s JOIN ls_clock_out_review e ON e.shiftId=s.id
+     WHERE e.kind='早退' AND s.userId=? AND s.started>=? AND s.plannedStart=? AND s.planned=? LIMIT 1`,
+      [id, libraryDay(now), start, close],
+    ))
+  const planned = extra ? now : close
+  await insert(c, 'shift', {
+    id: uid(),
+    userId: id,
+    started: now,
+    workPost: hours.workPost,
+    plannedStart: extra ? null : start,
+    lateGraceMinutes: extra ? null : hours.lateGraceMinutes,
+    earlyStartMinute: hours.earlyStartMinute,
+    inScanned: scan,
+    resumed,
+    scheduleKind: extra ? '单独加班' : hours.independent ? '个人班次' : '全馆班次',
+    planned,
+    untilAt: extra ? Math.min(now + minutes * minute, nextOpen) : planned,
+  })
+  if (!extra) isLate = !!(await readShift(c, id)).isLate
+  await exec(c, "UPDATE ls_user SET duty='空闲' WHERE id=?", [id])
+  return { isLate, resumed }
+}
+
+// A review records an exception to the usual process, never an approval
+// requirement for leaving. Use the server's shift snapshot to choose its kind.
+async function depart(ctx: Context, s: Shift | undefined, hours: Hours, input: PunchInput) {
+  const {
+    c,
+    now,
+    user: { id },
+  } = ctx
+  const last = s ? null : await delayedClockOut(c, id, now)
+  const shiftId = s?.id ?? last?.shiftId
+  ensure(shiftId, '没有可打卡下班的班次，请刷新考勤')
+  ensure(!input.shiftId || input.shiftId === shiftId, '班次已结束或变更，请刷新考勤')
+  const early = !!s && s.scheduleKind !== '单独加班' && now < s.planned
+  const reviewKind = early ? '早退' : input.withoutScan ? '未扫码下班' : null
+  if (input.withoutScan)
+    ensure(hours.requirePunchScan && !input.scanToken, '扫码规则有变，请刷新考勤后重试', 400)
+  const reason = input.reviewReason?.trim()
+  if (reviewKind)
+    ensure(reason && reason.length <= 300, '请填写' + reviewKind + '原因（最多 300 字）', 400)
+  const scan = reviewKind ? 0 : await verifyPunch(ctx, hours, input)
+  const delayedMs = last ? now - last.planned : 0
+  if (s) await finish(ctx, s, '打卡下班', now, scan)
+  else {
+    const updated = await exec(
+      c,
+      "UPDATE ls_shift SET ended=?,untilAt=?,reason=?,outScanned=? WHERE id=? AND userId=? AND reason='到点下班'",
+      [now, now, delayedMs > 0 ? '延时下班' : '打卡下班', scan, shiftId, id],
+    )
+    ensure(updated, '该班次已完成下班打卡')
+  }
+  if (reviewKind) {
+    await insert(c, 'clock_out_review', { shiftId, kind: reviewKind, reason })
+    await exec(
+      c,
+      "INSERT INTO ls_notice(id,recipient,body,created) SELECT UUID(),id,?,? FROM ls_user WHERE role='admin' AND bot=0",
+      [ctx.user.name + ' 已提交' + reviewKind + '原因，请到考勤档案审核。', now],
+    )
+    change(ctx, 'news')
+  }
+  return { early, reviewKind, delayedMs }
+}
+
+export async function punch(ctx: Context, action: string, input: PunchInput = {}) {
+  const {
+    c,
+    now,
+    user: { id },
+  } = ctx
+  ensure(ctx.user.role === 'staff' && !ctx.user.bot, '仅工作人员可打卡', 403)
+  ensure(action === '下班' || (!input.withoutScan && !input.reviewReason), '仅下班可填写免扫码原因', 400)
   await endDueShifts(ctx)
   const s = await readShift(c, id)
-  if (action === '上班' || (action === '加班' && !s)) {
-    ensure(!s, '已经在岗，无需重复打卡')
-    const hours = await workHours(c, id)
-    const start = libraryDay(now) + hours.startMinute * minute,
-      close = libraryDay(now) + hours.endMinute * minute
-    const extra = action === '加班'
-    ensure(extra || now >= start, '尚未到上班时间，需要提前工作可选择加班')
-    ensure(extra || close > now, '已过今日下班时间，可以手动开启加班')
-    const planned = extra ? now : close
-    await insert(c, 'shift', {
-      id: uid(),
-      userId: id,
-      started: now,
-      workPost: hours.workPost,
-      plannedStart: extra ? null : start,
-      scheduleKind: extra ? '单独加班' : hours.independent ? '个人班次' : '全馆班次',
-      planned,
-      untilAt: planned + (extra ? minutes * minute : 0),
-    })
-    await exec(c, "UPDATE ls_user SET duty='空闲' WHERE id=?", [id])
+  let result
+  if (action === '下班') {
+    result = await depart(ctx, s, await workHours(c, id), input)
+  } else if (action === '上班' || action === '加班') {
+    ensure(!input.shiftId && !s, '已经在岗，无需重复打卡')
+    result = await arrive(ctx, await workHours(c, id), action === '加班', input)
   } else {
-    ensure(s, '请先打卡上班')
-    if (action === '下班') {
-      await finish(ctx, s, '打卡下班')
-    } else if (action === '加班') {
-      ensure(s.untilAt === s.planned, '已经选择加班')
-      await exec(c, 'UPDATE ls_shift SET untilAt=? WHERE id=?', [s.planned + minutes * minute, s.id])
-    } else if (action === '休息') {
+    ensure(s && (!input.shiftId || s.id === input.shiftId), '请先打卡上班')
+    if (action === '休息') {
       ensure(!s.resting, '已在休息')
       await pauseWork(ctx, id, '休息', now)
       await exec(c, 'UPDATE ls_shift SET resting=? WHERE id=?', [now, s.id])
     } else {
-      ensure(s.resting, '当前未在休息')
+      ensure(action === '返岗' && s.resting, '当前未在休息')
       await exec(c, 'UPDATE ls_shift SET ? WHERE id=?', [rest(s, now), s.id])
     }
   }
   change(ctx, 'staff', 'attendance')
   await refreshDuties(ctx)
   if (action === '上班' || action === '返岗') await assignPending(ctx)
+  return { ok: true, ...result }
+}
+export async function reviewClockOut(
+  ctx: Context,
+  b: { shiftId: string; decision: string; note?: string },
+) {
+  ensure(ctx.user.role === 'admin', '仅管理员可审核下班记录', 403)
+  const note = b.note?.trim() || null
+  ensure(
+    reviewDecisions.some((d) => d === b.decision) && (!note || note.length <= 300),
+    '无效的审核结果',
+    400,
+  )
+  const record = await one<{ userId: string; kind: string }>(
+    ctx.c,
+    `SELECT s.userId,e.kind FROM ls_shift s JOIN ls_clock_out_review e ON e.shiftId=s.id
+      WHERE s.id=? AND s.ended<=? AND e.decision='待审核' FOR UPDATE`,
+    [b.shiftId, ctx.now],
+  )
+  ensure(record, '该记录已审核或不在待审列表中')
+  await exec(
+    ctx.c,
+    'UPDATE ls_clock_out_review SET decision=?,reviewer=?,reviewedAt=?,reviewNote=? WHERE shiftId=?',
+    [b.decision, ctx.user.id, ctx.now, note, b.shiftId],
+  )
+  await notice(
+    ctx.c,
+    record.userId,
+    record.kind + '原因已标记为“' + b.decision + '”，可在考勤档案查看审核详情。',
+  )
+  change(ctx, 'attendance', 'news')
 }
 function validHours(hours: WorkHours) {
   ensure(
@@ -166,19 +327,37 @@ function validHours(hours: WorkHours) {
     400,
   )
 }
-export async function globalSchedule(ctx: Context, hours: WorkHours) {
+export async function globalSchedule(
+  ctx: Context,
+  hours: WorkHours & Partial<ClockPolicy> & { requirePunchScan?: boolean },
+) {
   validHours(hours)
   const { startMinute, endMinute } = hours
-  await exec(ctx.c, 'UPDATE ls_shift_default SET startMinute=?,endMinute=? WHERE id=1', [
-    startMinute,
-    endMinute,
-  ])
+  // Older clients may update hours only. Keep the existing policy in that case.
+  const current = await one<ClockPolicy & { requirePunchScan: number }>(
+    ctx.c,
+    'SELECT lateGraceMinutes,earlyStartMinute,requirePunchScan FROM ls_shift_default WHERE id=1',
+  )
+  const requirePunchScan = Number(hours.requirePunchScan ?? current.requirePunchScan)
+  const { lateGraceMinutes = current.lateGraceMinutes, earlyStartMinute = current.earlyStartMinute } =
+    hours
+  ensure(
+    Number.isInteger(lateGraceMinutes) && lateGraceMinutes >= 0 && lateGraceMinutes < 1440,
+    '迟到宽限须为 0 至 1439 的整数分钟',
+    400,
+  )
+  ensure(
+    Number.isInteger(earlyStartMinute) && earlyStartMinute >= 0 && earlyStartMinute < 1440,
+    '分界时间无效',
+    400,
+  )
+  const settings = { startMinute, endMinute, lateGraceMinutes, earlyStartMinute, requirePunchScan }
+  await exec(ctx.c, 'UPDATE ls_shift_default SET ? WHERE id=1', [settings])
   await insert(ctx.c, 'schedule_change', {
     actor: ctx.user.id,
     created: ctx.now,
     kind: '全馆班次',
-    startMinute,
-    endMinute,
+    ...settings,
   })
   change(ctx, 'staff', 'attendance')
 }
@@ -226,6 +405,9 @@ export async function schedule(
       workPost,
       startMinute,
       endMinute,
+      lateGraceMinutes: prev.lateGraceMinutes,
+      earlyStartMinute: prev.earlyStartMinute,
+      requirePunchScan: prev.requirePunchScan,
     })
   }
   await exec(c, 'UPDATE ls_user SET skills=?,workPost=? WHERE id=?', [skills.join(','), workPost, id])
@@ -262,10 +444,21 @@ export function attendanceQuery(q: AttendanceQuery) {
       args.push(q.kind)
     }
   }
+  if (q.reviewKind && !changes) {
+    filters.push('e.kind=?')
+    args.push(q.reviewKind)
+  }
   if (q.state && !changes) {
     if (q.state === '在岗' || q.state === '休息')
       filters.push('s.ended IS NULL AND s.resting IS ' + (q.state === '休息' ? 'NOT ' : '') + 'NULL')
-    else {
+    else if (q.state === '迟到') filters.push('s.isLate=1')
+    else if (reviewKinds.some((kind) => q.state === kind)) {
+      filters.push('e.kind=?')
+      args.push(q.state)
+    } else if (q.state === '待审核' || q.state.startsWith('审核')) {
+      filters.push('e.decision=?')
+      args.push(q.state === '待审核' ? q.state : q.state.slice(2))
+    } else {
       filters.push('s.ended IS NOT NULL AND s.reason=?')
       args.push(q.state)
     }
@@ -284,11 +477,15 @@ export function attendanceQuery(q: AttendanceQuery) {
     ' FROM ' +
     table +
     ' s LEFT JOIN ls_user u ON u.id=s.userId' +
-    (changes ? ' LEFT JOIN ls_user h ON h.id=s.actor' : '') +
+    (changes
+      ? ' LEFT JOIN ls_user h ON h.id=s.actor'
+      : ' LEFT JOIN ls_clock_out_review e ON e.shiftId=s.id LEFT JOIN ls_user h ON h.id=e.reviewer') +
     where
   const sql =
     'SELECT s.*,u.name staffName,u.workPost currentPost' +
-    (changes ? ',h.name actorName' : '') +
+    (changes
+      ? ',h.name actorName'
+      : ',e.kind reviewKind,e.reason reviewReason,e.decision reviewDecision,e.reviewer,h.name reviewerName,e.reviewedAt,e.reviewNote') +
     source +
     ' ORDER BY ' +
     at +
@@ -301,10 +498,17 @@ export function attendanceQuery(q: AttendanceQuery) {
 export async function shiftRecords(c: Conn, q: AttendanceQuery): Promise<AttendanceHistory> {
   const { sql, source, args } = attendanceQuery(q)
   const { total } = await one<{ total: number }>(c, 'SELECT COUNT(*) total' + source, args)
+  const { pendingReviews } = await one<{ pendingReviews: number }>(
+    c,
+    "SELECT COUNT(*) pendingReviews FROM ls_clock_out_review e JOIN ls_shift s ON s.id=e.shiftId WHERE e.decision='待审核'" +
+      (q.staff ? ' AND s.userId=?' : ''),
+    q.staff ? [q.staff] : [],
+  )
   const tail = sql + ' LIMIT ? OFFSET ?'
   args.push(attendancePageSize, (q.page - 1) * attendancePageSize)
   return {
     total,
+    pendingReviews,
     shifts: q.changes ? [] : await rows<AttendanceShift>(c, tail, args),
     changes: q.changes ? await rows<AttendanceChange>(c, tail, args) : [],
   }
@@ -326,6 +530,9 @@ export const changeColumns: CsvColumns<AttendanceChange> = {
   变更类型: (r) => r.kind,
   上班时间: (r) => hm(r.startMinute),
   下班时间: (r) => hm(r.endMinute),
+  提前打卡分界: (r) => (r.earlyStartMinute == null ? '' : hm(r.earlyStartMinute)),
+  '迟到宽限（分钟）': (r) => r.lateGraceMinutes,
+  上下班需扫码: (r) => (r.requirePunchScan == null ? '' : r.requirePunchScan ? '是' : '否'),
   操作人工号: (r) => r.actor,
   操作人: (r) => r.actorName,
 }
@@ -339,8 +546,37 @@ export function shiftColumns(now: number): CsvColumns<AttendanceShift> {
     计划下班: (r) => (r.scheduleKind === '单独加班' ? '' : csvTime(r.planned)),
     最晚下班: (r) => csvTime(r.untilAt),
     上班时间: (r) => csvTime(r.started),
+    上班方式: (r) => (r.inScanned == null ? '' : r.inScanned ? '扫码' : '直接打卡'),
     下班时间: (r) => csvTime(r.ended),
+    下班方式: (r) =>
+      r.reviewKind ||
+      (r.outScanned == null
+        ? ['到点下班', '加班结束'].includes(r.reason)
+          ? '自动'
+          : ''
+        : r.outScanned
+          ? '扫码'
+          : '直接打卡'),
     状态: (r) => r.reason || (r.resting ? '休息' : '在岗'),
+    '迟到宽限（分钟）': (r) => r.lateGraceMinutes,
+    提前打卡分界: (r) => (r.earlyStartMinute == null ? '' : hm(r.earlyStartMinute)),
+    到岗判定: (r) =>
+      r.resumed
+        ? '恢复上班'
+        : r.isLate == null
+          ? ''
+          : r.isLate
+            ? '迟到'
+            : r.plannedStart && r.started < r.plannedStart
+              ? '提前上班'
+              : '正常',
+    '早退时长（秒）': (r) => (r.reviewKind === '早退' && r.ended ? seconds(r.planned - r.ended) : ''),
+    下班原因: (r) => r.reviewReason,
+    审核结果: (r) => r.reviewDecision,
+    审核人工号: (r) => r.reviewer,
+    审核人: (r) => r.reviewerName,
+    审核时间: (r) => csvTime(r.reviewedAt),
+    审核意见: (r) => r.reviewNote,
     '净工时（秒）': (r) => seconds(shiftTimes(r, now).workMs),
     '休息（秒）': (r) => seconds(shiftTimes(r, now).restMs),
     '其中加班（秒）': (r) => seconds(shiftTimes(r, now).extraMs),
@@ -349,15 +585,21 @@ export function shiftColumns(now: number): CsvColumns<AttendanceShift> {
 }
 
 // A shift is attributed to the day it started, including any overtime past midnight.
-export async function attendance(c: Conn, days: number, staff?: string): Promise<Attendance> {
-  const at = Date.now(),
-    from = libraryDay(at) - (days - 1) * day
+export async function attendance(
+  c: Conn,
+  days: number,
+  staff?: string,
+  at = Date.now(),
+): Promise<Attendance> {
+  const from = libraryDay(at) - (days - 1) * day
   const args = staff ? [from, staff] : [from]
-  const shifts = await rows<Shift>(
+  const shifts = await rows<Shift & { early: number }>(
     c,
-    'SELECT id,userId,started,plannedStart,scheduleKind,planned,untilAt,ended,resting,restMs,restExtra,reason,stopped FROM ls_shift WHERE started>=?' +
-      (staff ? ' AND userId=?' : '') +
-      ' ORDER BY started DESC',
+    `SELECT s.id,s.userId,s.started,s.plannedStart,s.scheduleKind,s.planned,s.untilAt,s.ended,s.resting,s.restMs,
+      s.restExtra,s.reason,s.stopped,s.lateGraceMinutes,s.earlyStartMinute,s.resumed,s.isLate,s.inScanned,s.outScanned,IF(e.kind='早退',1,0) early
+      FROM ls_shift s LEFT JOIN ls_clock_out_review e ON e.shiftId=s.id WHERE s.started>=?` +
+      (staff ? ' AND s.userId=?' : '') +
+      ' ORDER BY s.started DESC',
     args,
   )
   const totals = await rows<StaffTotals>(
@@ -373,14 +615,22 @@ export async function attendance(c: Conn, days: number, staff?: string): Promise
     args,
   )
   const byUser = new Map(totals.map((t) => [t.userId, t]))
-  for (const t of totals) t.workMs = t.extraMs = t.shifts = 0
+  for (const t of totals) t.workMs = t.extraMs = t.shifts = t.late = t.early = 0
   for (const s of shifts) {
     const t = byUser.get(s.userId)
     if (!t) continue
     const { workMs, extraMs } = shiftTimes(s, at)
     t.shifts++
+    t.late += s.isLate ?? 0
+    t.early += s.early
     t.workMs += workMs
     t.extraMs += extraMs
   }
-  return { at, from, totals, history: shifts.slice(0, 100) }
+  return {
+    at,
+    from,
+    totals,
+    history: shifts.slice(0, 100),
+    delayedClockOut: staff ? await delayedClockOut(c, staff, at) : null,
+  }
 }

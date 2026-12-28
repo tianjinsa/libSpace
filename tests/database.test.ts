@@ -16,12 +16,12 @@ import {
   reserve,
   release,
   checkIn,
-  issueCode,
   correct,
   expire,
   statistics,
   cancelAffected,
 } from '../apps/server/src/study'
+import { issueCode } from '../apps/server/src/terminal'
 import { day, minute, hour, bookingStep, bookingBounds, libraryDay } from '../packages/shared'
 import { effects } from '../packages/algorithms'
 import { createTask } from '../apps/server/src/dispatch'
@@ -359,12 +359,18 @@ test('开发库事务内合并验证预约、库存、任务、备品和撤回�
       duty: '工作中',
     })
     await operate(shift, shiftJob, 1, '开始')
+    // Exercise a genuine after-hours session, independent of the wall clock and local policies.
+    await exec(c, 'UPDATE ls_shift_default SET requirePunchScan=0 WHERE id=1')
+    await exec(c, 'INSERT INTO ls_schedule(userId,startMinute,endMinute) VALUES (?,480,1320)', [
+      keys.worker,
+    ])
     const after = who('worker', now + 8 * hour + 1)
     await endDueShifts(after)
     expect(await job(shiftJob)).toMatchObject({ status: '已暂停', assignee: keys.worker })
     await expect(operate(after, shiftJob, 3, '继续')).rejects.toThrow(/上班/)
     await expect(undo(after, shiftJob, 3)).rejects.toThrow(/考勤/)
-    await punch(after, '加班', 30)
+    after.now = Math.max(after.now, libraryDay(after.now) + 23 * hour)
+    await punch(after, '加班', { minutes: 30 })
     await operate(after, shiftJob, 3, '继续')
     await operate(after, shiftJob, 4, '完成', { report: '加班完成' })
     await punch(after, '下班')

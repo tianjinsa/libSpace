@@ -7,7 +7,7 @@ import type { Conn } from './db'
 import { effects } from '../../../packages/algorithms'
 import { affected, availability, change, requireOpen } from './context'
 import type { Context } from './context'
-import { randomInt, timingSafeEqual } from 'node:crypto'
+import { validCode } from './terminal'
 
 export function missedQuery(q: string) {
   const term = q.trim()
@@ -80,25 +80,13 @@ export async function release(ctx: Context, id: string) {
   ])
   change(ctx, 'study')
 }
-let current: { code: string; expires: number } | undefined, previous: typeof current
-export function issueCode(now = Date.now()) {
-  if (!current || current.expires - now < 3000) {
-    previous = current
-    current = { code: String(randomInt(10000000, 100000000)), expires: now + 30000 }
-  }
-  return current
-}
-export function validCode(code: string, now: number) {
-  return (
-    /^\d{8}$/.test(code) &&
-    [current, previous].some(
-      (v) => v && v.expires > now && timingSafeEqual(Buffer.from(v.code), Buffer.from(code)),
-    )
-  )
-}
 export async function checkIn(ctx: Context, id: string, code: string) {
   const { c, user, now } = ctx
-  ensure(user.bot === 1 || validCode(code, now), '公共终端动态码无效或已过期', 400)
+  ensure(
+    user.bot === 1 || validCode(code, now, ctx.w.policy.terminalSeconds),
+    '公共终端动态码无效或已过期',
+    400,
+  )
   if (!user.bot) await requireOpen(ctx, terminal)
   const b = await one<Booking>(c, 'SELECT * FROM ls_booking WHERE userId=? AND id=?', [user.id, id])
   ensure(b && b.status === '已预约', '预约不存在、已签到或已失效')

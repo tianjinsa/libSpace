@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ExportCsv from '../components/ExportCsv.vue'
+import TerminalSettings from '../admin/TerminalSettings.vue'
 import { csvText, csvTime } from '../../../../packages/shared/csv'
 import CompactToggle from '../components/CompactToggle.vue'
 import PageTitle from '../components/PageTitle.vue'
@@ -20,6 +21,9 @@ const selected = ref<Worker>(),
   inherit = ref(true),
   start = ref(''),
   end = ref(''),
+  cutoff = ref(''),
+  requireScan = ref(false),
+  grace = ref<number | null>(null),
   post = ref('未设置'),
   tags = ref<string[]>([])
 const base = computed(() => info.value.workers[0])
@@ -28,6 +32,9 @@ function editBase() {
   if (!base.value) return
   start.value = clockLabel(base.value.defaultStart)
   end.value = clockLabel(base.value.defaultEnd)
+  cutoff.value = clockLabel(base.value.earlyStartMinute)
+  requireScan.value = !!base.value.requirePunchScan
+  grace.value = base.value.lateGraceMinutes
   globalOpen.value = true
 }
 function edit(w: Worker) {
@@ -40,11 +47,18 @@ function edit(w: Worker) {
 }
 async function save() {
   if (globalOpen.value) {
+    if (grace.value == null || !cutoff.value) return
     if (
       await a.act(
         'shift-default',
-        { startMinute: clock(start.value), endMinute: clock(end.value) },
-        '全馆班次已更新，下次打卡起生效',
+        {
+          startMinute: clock(start.value),
+          endMinute: clock(end.value),
+          lateGraceMinutes: grace.value,
+          earlyStartMinute: clock(cutoff.value),
+          requirePunchScan: requireScan.value,
+        },
+        '全馆考勤设置已更新',
       )
     ) {
       globalOpen.value = false
@@ -83,6 +97,9 @@ function exportWorkers() {
       班次: (w) => (w.bot ? '' : w.independent ? '个人班次' : '全馆班次'),
       计划上班: (w) => (w.bot ? '' : clockLabel(w.startMinute)),
       计划下班: (w) => (w.bot ? '' : clockLabel(w.endMinute)),
+      最早打卡: (w) => (w.bot ? '' : clockLabel(Math.min(w.earlyStartMinute, w.startMinute))),
+      '现行迟到宽限（分钟）': (w) => (w.bot ? '' : w.lateGraceMinutes),
+      本班到岗: (w) => (w.isLate == null ? '' : w.isLate ? '迟到' : '正常'),
       本班打卡: (w) => csvTime(w.started),
       本班截止: (w) => csvTime(w.untilAt),
       状态: (w) => dutyText(w, a.now),
@@ -112,12 +129,18 @@ function closeEditor() {
     <RequestState v-if="loading || failed" label="工作人员" :failed="failed" @retry="load" />
     <template v-else>
       <div v-if="base" class="between wrap shift-setting">
-        <div class="row gap6">
+        <div class="row gap6 wrap">
           <strong>全馆班次</strong
           ><span>{{ clockLabel(base.defaultStart) }} – {{ clockLabel(base.defaultEnd) }}</span>
+          <small
+            >提前打卡分界 {{ clockLabel(base.earlyStartMinute) }} · 迟到宽限
+            {{ base.lateGraceMinutes }} 分钟</small
+          >
+          <Tag v-if="base.requirePunchScan" value="扫码打卡" />
         </div>
         <div class="actions">
           <ExportCsv file="人员调度" :source="exportWorkers" />
+          <TerminalSettings />
           <Button size="small" severity="secondary" outlined @click="editBase"
             ><Settings2 />统一设置</Button
           >
@@ -138,6 +161,7 @@ function closeEditor() {
                 <h3>{{ w.name }}</h3>
                 <small>{{ w.id }}{{ bot ? '' : ' · ' + (w.workPost ?? '未设置') }}</small>
               </div>
+              <Tag v-if="w.isLate" severity="warn" value="迟到" />
               <Tag
                 :value="w.active && w.duty === '空闲' ? '工作中' : dutyText(w, a.now)"
                 :severity="
@@ -199,9 +223,45 @@ function closeEditor() {
         </div>
         <small v-if="start >= end" class="warning">下班时间须晚于同日上班时间。</small>
       </template>
+      <template v-if="globalOpen">
+        <div class="two">
+          <label
+            >加班与提前上班分界<input class="p-inputtext" v-model="cutoff" type="time" required
+          /></label>
+          <label
+            >最大迟到时间（分钟）<InputNumber
+              v-model="grace"
+              aria-label="最大迟到时间（分钟）"
+              :min="0"
+              :max="1439"
+              :use-grouping="false"
+              show-buttons
+          /></label>
+        </div>
+        <small v-if="start && end && cutoff && start < end && grace != null" class="note">
+          <template v-if="cutoff < start">{{ cutoff }} 起可提前打卡，计入正常工时。</template>
+          <template v-else>分界时间不早于上班时间，全馆班次从 {{ start }} 起打卡。</template>
+          <template v-if="clock(start) + grace < clock(end)">
+            超过 {{ clockLabel(clock(start) + grace) }} 打卡记为迟到。
+          </template>
+          <span v-else class="warning">宽限覆盖整个全馆班次，班内打卡均不会记为迟到。</span>
+          下班后至次日可打卡前可选择加班。
+        </small>
+        <div class="stack gap6">
+          <div class="between">
+            <label for="punch-scan">上下班需扫码</label>
+            <ToggleSwitch input-id="punch-scan" v-model="requireScan" />
+          </div>
+          <small
+            >开启后，上班和开始加班必须扫码。下班或补打时不能扫码，可填写原因下班。早退直接填原因。两类记录均由管理员事后审核。</small
+          >
+        </div>
+      </template>
       <small
-        >采用北京时间，下次打卡起生效。{{
-          globalOpen ? '已单独设置的员工不受影响。' : '取消跟随后可以单独排班。'
+        >按北京时间，从下次打卡生效。{{
+          globalOpen
+            ? '分界和宽限全馆统一。个人班次按各自的上下班时间计算，早于分界点开班的员工可准时打卡。'
+            : '取消跟随后可单独排班，迟到宽限为 ' + selected?.lateGraceMinutes + ' 分钟。'
         }}</small
       >
       <label v-if="selected"
@@ -220,7 +280,9 @@ function closeEditor() {
         type="submit"
         :loading="a.pending"
         :disabled="
-          (!!selected && !tags.length) || ((globalOpen || !inherit) && (!start || !end || start >= end))
+          (globalOpen && (grace == null || !cutoff)) ||
+          (!!selected && !tags.length) ||
+          ((globalOpen || !inherit) && (!start || !end || start >= end))
         "
         >保存</Button
       >

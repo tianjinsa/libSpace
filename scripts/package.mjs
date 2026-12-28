@@ -156,6 +156,7 @@ for (const kind of targets) {
     'apps/server/node_modules/fastify/package.json',
     'database/migrations/016_attendance_posts.sql',
     'database/migrations/017_book_flow.sql',
+    'database/migrations/018_attendance_review.sql',
     'THIRD_PARTY_NOTICES.txt',
     ...(panel
       ? [

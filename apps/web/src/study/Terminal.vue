@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, computed, onMounted } from 'vue'
+import { onBeforeUnmount, ref, computed, onMounted, watch } from 'vue'
 import QRCode from 'qrcode'
 import { ScanLine, ShieldCheck, LockKeyhole, Clock3 } from 'lucide-vue-next'
 import { useApp } from '../store'
@@ -9,10 +9,14 @@ const a = useApp(),
   code = ref(''),
   qr = ref(''),
   expires = ref(0),
+  seconds = ref(0),
   error = ref(''),
   loading = ref(false)
-const remaining = computed(() => Math.min(30, Math.max(0, Math.ceil((expires.value - a.now) / 1000))))
+const remaining = computed(() =>
+  Math.min(seconds.value, Math.max(0, Math.ceil((expires.value - a.now) / 1000))),
+)
 let timer: number,
+  request = 0,
   disposed = false
 async function unlock() {
   if (!pin.value) return
@@ -31,6 +35,7 @@ async function unlock() {
 }
 function lock() {
   clearTimeout(timer)
+  request++
   if (key.value) void a.api('terminal/lock', {}, key.value).catch(() => {})
   sessionStorage.removeItem('ls.terminal')
   key.value = ''
@@ -41,30 +46,55 @@ async function refresh() {
   clearTimeout(timer)
   const original = key.value
   if (!original || disposed) return
+  const ticket = ++request
   try {
-    const result = await a.api<{ code: string; expires: number }>('terminal/code', undefined, original)
-    const url = await QRCode.toDataURL('LIBSPACE:' + result.code, {
-      width: 440,
-      margin: 2,
+    const start = Date.now()
+    const result = await a.api<{
+      code: string
+      expires: number
+      at: number
+      seconds: number
+      qr: string
+    }>('terminal/code', undefined, original)
+    if (ticket !== request || disposed) return
+    const localExpiry = (start + Date.now()) / 2 + result.expires - result.at
+    const url = await QRCode.toDataURL(result.qr, {
+      width: 592,
+      margin: 4,
       errorCorrectionLevel: 'M',
       color: { dark: '#101a30' },
     })
-    if (disposed || original !== key.value) return
+    if (disposed || ticket !== request) return
     code.value = result.code
-    expires.value = result.expires
+    expires.value = localExpiry
+    seconds.value = result.seconds
     qr.value = url
     error.value = ''
-    timer = window.setTimeout(refresh, Math.max(1000, result.expires - Date.now() - 1500))
+    timer = window.setTimeout(refresh, Math.max(200, localExpiry - Date.now() + 20))
   } catch (e) {
+    if (disposed || ticket !== request) return
     error.value = e instanceof Error ? e.message : '暂时无法发码'
     if (error.value.includes('授权')) lock()
     else if (!disposed) timer = window.setTimeout(refresh, 10000)
   }
 }
-onMounted(refresh)
+function resume() {
+  if (document.visibilityState === 'visible' && expires.value <= Date.now()) void refresh()
+}
+watch(
+  () => a.stamp('terminal'),
+  () => {
+    void refresh()
+  },
+)
+onMounted(() => {
+  document.addEventListener('visibilitychange', resume)
+  void refresh()
+})
 onBeforeUnmount(() => {
   disposed = true
   clearTimeout(timer)
+  document.removeEventListener('visibilitychange', resume)
 })
 </script>
 <template>
@@ -74,12 +104,12 @@ onBeforeUnmount(() => {
         <ScanLine />
         <h1>到馆签到</h1>
       </div>
-      <p>使用学生服务中的「扫码签到」扫描二维码</p>
+      <p>学生扫码签到 · 工作人员按考勤提示扫码打卡</p>
       <template v-if="qr && remaining && !error">
         <img :src="qr" alt="签到动态二维码" />
-        <div class="row center muted"><Clock3 />{{ remaining }} 秒后失效 · 自动刷新</div>
+        <div class="row center muted"><Clock3 />{{ remaining }} 秒后失效 · 每 {{ seconds }} 秒刷新</div>
         <div class="bar">
-          <div :style="{ width: Math.min(100, (remaining / 30) * 100) + '%' }"></div>
+          <div :style="{ width: (remaining / seconds) * 100 + '%' }"></div>
         </div>
         <small>无法扫码时，在学生端输入本次动态码</small>
         <strong class="digits">{{ code.slice(0, 4) }} {{ code.slice(4) }}</strong>

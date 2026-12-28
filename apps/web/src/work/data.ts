@@ -1,21 +1,24 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useQuery } from '../components/useQuery'
 import { useApp } from '../store'
-import type { User, Task, Claim, Supply } from '../store'
-export type Worker = User & {
-  workPost: string | null
-  load: number
-  active: number
-  pending: number
-  started: number | null
-  planned: number | null
-  untilAt: number | null
-  startMinute: number
-  endMinute: number
-  defaultStart: number
-  defaultEnd: number
-  independent: number
-}
+import type { User, Task, Claim, Supply, WorkHours, ClockPolicy } from '../store'
+export type Worker = User &
+  WorkHours &
+  ClockPolicy & {
+    workPost: string | null
+    load: number
+    active: number
+    pending: number
+    shiftId: string | null
+    isLate: number | null
+    requirePunchScan: number
+    started: number | null
+    planned: number | null
+    untilAt: number | null
+    defaultStart: number
+    defaultEnd: number
+    independent: number
+  }
 export type Job = Task & {
   completedAt?: number | null
   lastActor?: string
