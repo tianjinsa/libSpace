@@ -238,9 +238,12 @@ export async function configure(ctx: Context, config: Partial<World['simulation'
   change(ctx, 'sim', 'lifts', 'staff')
 }
 export type Publish = (topics: Topic[], revision: number) => void
-export async function persist(ctx: Context) {
+export async function persist(ctx: Context, heartbeat = false) {
   const { c, w, topics } = ctx
-  if (!topics.size) return
+  if (!topics.size) {
+    if (heartbeat) await exec(c, 'UPDATE ls_world SET heartbeat=? WHERE id=1', [ctx.now])
+    return
+  }
   await refreshDuties(ctx)
   if (topics.has('map') && liftCodes.some((code) => w.lifts[code].trip)) {
     const status = await availability(c, w)
@@ -257,19 +260,18 @@ export async function persist(ctx: Context) {
       change(ctx, 'lifts')
     }
   }
-  w.revision++
-  await exec(
-    c,
-    'UPDATE ls_world SET revision=?,policy=?,simulation=?,emergency=?,utilities=?,lift=? WHERE id=1',
-    [
-      w.revision,
-      JSON.stringify(w.policy),
-      JSON.stringify(w.simulation),
-      w.emergency ? JSON.stringify(w.emergency) : null,
-      JSON.stringify(w.utilities ?? {}),
-      JSON.stringify(w.lifts),
-    ],
-  )
+  // All world mutations publish the corresponding topic. Ordinary loans
+  // and task edits need only advance the revision, not resend every JSON column.
+  const fields: Record<string, string | number | null> = { revision: ++w.revision }
+  if (heartbeat) fields.heartbeat = ctx.now
+  if (topics.has('sim')) fields.simulation = JSON.stringify(w.simulation)
+  if (topics.has('lifts')) fields.lift = JSON.stringify(w.lifts)
+  if (topics.has('study') || topics.has('terminal')) fields.policy = JSON.stringify(w.policy)
+  if (topics.has('map')) {
+    fields.emergency = w.emergency ? JSON.stringify(w.emergency) : null
+    fields.utilities = JSON.stringify(w.utilities ?? {})
+  }
+  await exec(c, 'UPDATE ls_world SET ? WHERE id=1', [fields])
 }
 export function scheduler(publish: Publish, onError: (err: unknown) => void) {
   let timer: ReturnType<typeof setTimeout>,
@@ -281,7 +283,7 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
   const tick = async () => {
     try {
       const result = await transaction(async (c) => {
-        const w = (await world(c, true)) as World & { heartbeat: number }
+        const w = await world(c, true)
         const now = Date.now(),
           ctx: Context = { c, w, now, user: system, topics: new Set(), visits: [] }
         const s = w.simulation
@@ -289,12 +291,8 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
           await endDueShifts(ctx)
           lastAttendance = now
         }
-        if (now - lastMaintenance >= 10000) {
-          const r = await one<{ heartbeat: number }>(c, 'SELECT heartbeat FROM ls_world WHERE id=1')
-          await expire(ctx, r.heartbeat)
-          await exec(c, 'UPDATE ls_world SET heartbeat=? WHERE id=1', [now])
-          lastMaintenance = now
-        }
+        const maintenance = now - lastMaintenance >= 10000
+        if (maintenance) await expire(ctx, w.heartbeat)
         if (now - lastCleanup >= hourMs) {
           await exec(c, 'DELETE FROM ls_machine_pass WHERE expires<? LIMIT 1000', [now])
           await exec(c, 'DELETE FROM ls_session WHERE expires<? LIMIT 1000', [now])
@@ -338,9 +336,10 @@ export function scheduler(publish: Publish, onError: (err: unknown) => void) {
             change(ctx, 'lifts')
           change(ctx, 'sim')
         }
-        await persist(ctx)
-        return { topics: [...ctx.topics], revision: w.revision, visits: ctx.visits! }
+        await persist(ctx, maintenance)
+        return { topics: [...ctx.topics], revision: w.revision, visits: ctx.visits!, maintenance, now }
       })
+      if (result.maintenance) lastMaintenance = result.now
       commitVisits(result.visits)
       if (result.topics.length) publish(result.topics, result.revision)
     } catch (e) {

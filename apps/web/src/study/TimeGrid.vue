@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { bookingStep, day, minute, conflict } from '../store'
-import type { Slot, Booking } from '../store'
+import type { Slot, StudyInfo } from '../store'
 import { clockText, rangeLabel, quarters } from './timing'
 import DayBar from './DayBar.vue'
 import { vIndicator } from '../endfield/indicator'
@@ -12,7 +12,7 @@ const props = defineProps<{
   min: number
   max: number
   slots: Slot[]
-  mine: Booking[]
+  mine: StudyInfo['bookings']
   closed: boolean
 }>()
 const end = computed(() => start.value + props.duration * minute)

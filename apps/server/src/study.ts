@@ -1,6 +1,15 @@
 import { visit } from './traffic'
 import { byId } from '../../../packages/spatial'
-import { day, hour, minute, terminal, bookingStep, bookingBounds } from '../../../packages/shared'
+import {
+  day,
+  hour,
+  minute,
+  terminal,
+  bookingStep,
+  bookingBounds,
+  studentPageSize,
+  studentSorts,
+} from '../../../packages/shared'
 import type { Booking, StudentInfo, Policy } from '../../../packages/shared'
 import { ensure, exec, insert, notice, one, rows, uid } from './db'
 import type { Conn } from './db'
@@ -251,22 +260,69 @@ export async function correct(ctx: Context, id: string, reason: string) {
   await notice(c, b.userId, '未到记录已更正为系统取消。原因 · ' + reason)
   change(ctx, 'news', 'study')
 }
-export async function statistics(c: Conn, policy: Policy, userId?: string) {
-  return rows<StudentInfo>(
-    c,
-    `SELECT u.id,u.name,u.banUntil,? AS warning,? AS threshold,? AS period,
+type StudentFilter = {
+  userId?: string
+  q?: string
+  restricted?: boolean
+  sort?: string
+  order?: string
+  page?: number
+}
+export function studentQuery(policy: Policy, filter: StudentFilter = {}, now = Date.now()) {
+  const where = ["u.role='student'"]
+  const params: (string | number)[] = []
+  if (filter.userId) {
+    where.push('u.id=?')
+    params.push(filter.userId)
+  }
+  const term = filter.q?.trim()
+  if (term) {
+    where.push('(LOCATE(CAST(? AS BINARY),u.id)>0 OR LOCATE(CAST(? AS BINARY),u.name)>0)')
+    params.push(term, term)
+  }
+  if (filter.restricted) {
+    where.push('u.banUntil>?')
+    params.push(now)
+  }
+  const from = ' FROM ls_user u WHERE ' + where.join(' AND ')
+  const sort = studentSorts.find((s) => s === filter.sort)
+  const order =
+    ' ORDER BY ' +
+    (sort ? `\`${sort}\` ${filter.order === 'desc' ? 'DESC' : 'ASC'},` : '') +
+    'u.bot,u.banUntil DESC,u.id'
+  const paging = filter.page ? ' LIMIT ? OFFSET ?' : ''
+  const range = filter.page ? [studentPageSize, (filter.page - 1) * studentPageSize] : []
+  // Page people before joining their histories unless sorting by an aggregate.
+  const early = paging && (!sort || sort === 'name')
+  const users = 'SELECT u.id,u.name,u.bot,u.banUntil' + from + (early ? order + paging : '')
+  const sql = `SELECT u.id,u.name,u.banUntil,? AS warning,? AS threshold,? AS period,
  COALESCE(SUM(b.status='未到'),0) missed,COALESCE(SUM(b.checked IS NOT NULL AND b.late=0),0) normal,
  COALESCE(SUM(b.late=1),0) late,COALESCE(SUM(b.status='已取消'),0) cancelled
- FROM ls_user u LEFT JOIN ls_booking b ON b.userId=u.id AND b.starts>=?
- WHERE u.role='student' ` +
-      (userId ? ' AND u.id=?' : '') +
-      ' GROUP BY u.id ORDER BY u.bot,u.banUntil DESC,u.id',
-    [
-      policy.warning,
-      policy.threshold,
-      policy.period,
-      Date.now() - policy.period * day,
-      ...(userId ? [userId] : []),
-    ],
+ FROM (${users}) u LEFT JOIN ls_booking b ON b.userId=u.id AND b.starts>=?
+ GROUP BY u.id,u.name,u.bot,u.banUntil${order}${early ? '' : paging}`
+  const args = [
+    policy.warning,
+    policy.threshold,
+    policy.period,
+    ...params,
+    ...(early ? range : []),
+    now - policy.period * day,
+    ...(early ? [] : range),
+  ]
+  const countSql = 'SELECT COUNT(*) total,MIN(u.banUntil) nextExpiry' + from
+  return { sql, args, countSql, params }
+}
+export async function studentPage(c: Conn, policy: Policy, filter: StudentFilter, now = Date.now()) {
+  const { sql, args, countSql, params } = studentQuery(policy, filter, now)
+  const { total, nextExpiry } = await one<{ total: number; nextExpiry: number | null }>(
+    c,
+    countSql,
+    params,
   )
+  const students = total ? await rows<StudentInfo>(c, sql, args) : []
+  return { students, total, period: policy.period, nextExpiry: filter.restricted ? nextExpiry : null }
+}
+export async function statistics(c: Conn, policy: Policy, userId?: string) {
+  const { sql, args } = studentQuery(policy, { userId })
+  return rows<StudentInfo>(c, sql, args)
 }

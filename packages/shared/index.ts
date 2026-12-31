@@ -647,7 +647,12 @@ export type Claim = {
 export type Notice = { id: string; body: string; created: number; recipient: string | null }
 export const overviewTopics = ['map', 'lifts', 'study', 'books', 'staff', 'news', 'traffic'] as const
 export type OverviewTopic = (typeof overviewTopics)[number]
-export type OverviewPatch = Pick<Overview, 'revision'> & Partial<Overview> & { removedSlots?: string[] }
+export type StudyInfo = {
+  stats: Pick<StudentInfo, 'banUntil'>
+  bookings: Pick<Booking, 'target' | 'starts' | 'ends' | 'status'>[]
+}
+export type OverviewPatch = Pick<Overview, 'revision'> &
+  Partial<Overview> & { removedSlots?: string[]; shelfDelta?: boolean }
 export type Overview = {
   utilities?: Utilities
   traffic?: Traffic
@@ -658,6 +663,8 @@ export type Overview = {
   faults: Pick<Issue, 'target' | 'kind' | 'blocking'>[]
   slotCursor?: number
   slots: Slot[]
+  myStudy?: StudyInfo
+  shelfCursor?: string
   shelves: { shelf: string; allocated: number; available: number; tiers?: number[] }[]
   jobs: { target: string; count: number; active?: number; waiting?: number }[]
   notices: Notice[]
@@ -677,6 +684,8 @@ export type Loan = {
   due: number
   bookId: string
 }
+export const studentPageSize = 12
+export const studentSorts = ['name', 'normal', 'late', 'missed', 'cancelled'] as const
 export type StudentInfo = {
   id: string
   name: string

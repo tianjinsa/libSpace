@@ -1,5 +1,5 @@
 import { transferResult } from './bookFlow'
-import { consumption, processClaim } from './inventory'
+import { consumption, cancelClaims } from './inventory'
 import { ensureOnDuty } from './attendance'
 import { minute, transitions, taskPageSize } from '../../../packages/shared'
 import type { Task, Issue, Claim, Supply, TaskState } from '../../../packages/shared'
@@ -282,22 +282,13 @@ export async function reassign(ctx: Context, id: string, version: number, to?: s
   ensure(!['已完成', '已取消'].includes(t.status), '任务已经结束')
   const pending = await rows<Claim>(
     c,
-    "SELECT * FROM ls_claim WHERE taskId=? AND status IN ('待处理','已领用')",
+    "SELECT * FROM ls_claim WHERE taskId=? AND status IN ('待处理','已领用') FOR UPDATE",
     [id],
   )
   ensure(!to || !pending.length, '请先处理备品申请或归还备品')
   if (!to) {
     ensure(!t.issueId, '未解决的问题请转派，不能直接取消')
-    for (const claim of pending) {
-      if (claim.status === '已领用')
-        await processClaim(ctx, claim.id, '归还', { note: '取消任务，退回未消耗备品' })
-      else
-        await exec(
-          c,
-          "UPDATE ls_claim SET status='已撤回',decidedBy=?,decidedAt=?,decisionNote='主管取消任务',automatic=0 WHERE id=?",
-          [ctx.user.id, now, claim.id],
-        )
-    }
+    await cancelClaims(ctx, pending)
     if (t.kind === '上架' || t.kind === '补货') await releaseShipment(c, t.id)
     await transferResult(ctx, t, '取消')
     if (t.kind === '取书')

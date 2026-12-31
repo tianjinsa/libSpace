@@ -1,10 +1,32 @@
 import { csvTime, csvYuan, csvSource, type CsvColumns } from '../../../packages/shared/csv'
-import type { Booking, BookHit, Loan, Task, Issue, Personal } from '../../../packages/shared'
+import type {
+  Booking,
+  BookHit,
+  Loan,
+  Task,
+  Issue,
+  Personal,
+  StudentInfo,
+} from '../../../packages/shared'
 import { moveNames, type LedgerRow, type LedgerView } from '../../../packages/shared/trace'
 import type { Breakdown, OperationRow } from '../../../packages/shared/operations'
 
 // Each view uses an explicit column list. Adding data to a SQL projection must not
 // inadvertently include it in an export, particularly across the staff/admin boundary.
+export function studentColumns(now: number): CsvColumns<StudentInfo> {
+  return {
+    学号: (s) => s.id,
+    学生: (s) => s.name,
+    统计天数: (s) => s.period,
+    正常: (s) => s.normal,
+    迟到: (s) => s.late,
+    未到: (s) => s.missed,
+    取消: (s) => s.cancelled,
+    预约资格: (s) => (s.banUntil > now ? '受限' : '正常'),
+    解除时间: (s) => (s.banUntil > now ? csvTime(s.banUntil) : ''),
+  }
+}
+
 type LedgerColumns = CsvColumns<LedgerRow>
 const stock: LedgerColumns = {
   备品编号: (r) => r.supplyId,

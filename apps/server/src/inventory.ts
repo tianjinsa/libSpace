@@ -104,7 +104,7 @@ export async function receive(
     created: now,
   })
   change(ctx, 'trace')
-  if (stock) await move(ctx, item.supplyId, '入库', { receiptId: id, qty }, undefined, p.note)
+  if (stock) await move(ctx, '入库', [{ supplyId: item.supplyId, receiptId: id, qty }], p.note)
   return { receiptId: id }
 }
 
@@ -196,19 +196,27 @@ export async function availableLots(c: Conn, supplyId: string) {
   if (opening) lots.unshift({ receiptId: null, qty: opening })
   return lots
 }
-async function heldLots(c: Conn, r: Claim) {
-  const lots = await rows<Lot>(
+async function heldLots(c: Conn, claims: Claim[]) {
+  const grouped = new Map(claims.map((r) => [r.id, [] as Lot[]]))
+  if (!claims.length) return grouped
+  const lots = await rows<Lot & { claimId: string }>(
     c,
-    `SELECT m.receiptId,-SUM(m.delta) qty,p.supplier,p.batchNo,p.unitCents,p.created
+    `SELECT m.claimId,m.receiptId,-SUM(m.delta) qty,p.supplier,p.batchNo,p.unitCents,p.created
  FROM ls_movement m LEFT JOIN ls_receipt p ON p.id=m.receiptId
- WHERE m.claimId=? AND m.kind IN ('领用','归还') GROUP BY m.receiptId,p.id HAVING -SUM(m.delta)>0 ORDER BY p.created DESC,m.receiptId DESC`,
-    [r.id],
+ WHERE m.claimId IN (?) AND m.kind IN ('领用','归还')
+ GROUP BY m.claimId,m.receiptId,p.id HAVING -SUM(m.delta)>0
+ ORDER BY m.claimId,p.created DESC,m.receiptId DESC`,
+    [claims.map((r) => r.id)],
   )
-  // Old claims may lack a link to their issue. Only the unassigned remainder is untracked.
-  const opening = r.qty - r.returnedQty - lots.reduce((n, l) => n + l.qty, 0)
-  ensure(opening >= 0, '领用批次与申请数量不一致')
-  if (opening) lots.push({ receiptId: null, qty: opening })
-  return lots
+  for (const { claimId, ...lot } of lots) grouped.get(claimId)!.push(lot)
+  for (const r of claims) {
+    // An old claim may include untracked stock from before the ledger existed.
+    const held = grouped.get(r.id)!
+    const opening = r.qty - r.returnedQty - held.reduce((n, l) => n + l.qty, 0)
+    ensure(opening >= 0, '领用批次与申请数量不一致')
+    if (opening) held.push({ receiptId: null, qty: opening })
+  }
+  return grouped
 }
 function split(lots: Lot[], amount: number, chosen?: string) {
   const parts: Lot[] = []
@@ -222,58 +230,119 @@ function split(lots: Lot[], amount: number, chosen?: string) {
   ensure(amount === 0, chosen ? '所选批次数量不足，请核对批次' : '可用数量不足，请核对库存或退回数量')
   return parts
 }
-async function move(
-  ctx: Context,
-  supplyId: string,
-  kind: string,
-  lot: Lot,
-  r?: Claim,
-  note = '',
-  automatic = false,
-) {
+type Movement = Pick<Lot, 'receiptId' | 'qty'> & { supplyId: string; claim?: Claim }
+type MovementKind = '入库' | '领用' | '归还' | '消耗' | '撤销消耗'
+
+// The caller owns the world lock and transaction. Update each stock and
+// receipt once, but retain one ordered ledger entry per original lot.
+async function move(ctx: Context, kind: MovementKind, lines: Movement[], note = '', automatic = false) {
+  if (!lines.length) return
   const { c, user, now } = ctx
-  const { qty, receiptId } = lot
-  const delta = kind === '领用' ? -qty : kind === '入库' || kind === '归还' ? qty : 0
-  if (delta) {
-    ensure(
-      await exec(c, 'UPDATE ls_supply SET qty=qty+? WHERE id=? AND qty+?>=0', [delta, supplyId, delta]),
-      '备品不存在或库存不足',
-    )
-    if (receiptId && kind !== '入库') {
-      ensure(
-        await exec(
-          c,
-          'UPDATE ls_receipt SET remaining=remaining+? WHERE id=? AND supplyId=? AND remaining+? BETWEEN 0 AND qty',
-          [delta, receiptId, supplyId, delta],
-        ),
-        '该批次可用数量已变化',
-      )
+  const sign = kind === '领用' ? -1 : kind === '入库' || kind === '归还' ? 1 : 0
+  const totals = new Map<string, number>()
+  const receipts = new Map<string, { supplyId: string; delta: number }>()
+  for (const { supplyId, receiptId, qty } of lines) {
+    const delta = sign * qty
+    totals.set(supplyId, (totals.get(supplyId) ?? 0) + delta)
+    if (receiptId && delta && kind !== '入库') {
+      const old = receipts.get(receiptId)
+      ensure(!old || old.supplyId === supplyId, '批次与备品不匹配')
+      receipts.set(receiptId, { supplyId, delta: (old?.delta ?? 0) + delta })
     }
   }
-  const { qty: balance } = await one<{ qty: number }>(c, 'SELECT qty FROM ls_supply WHERE id=?', [
-    supplyId,
-  ])
-  await insert(c, 'movement', {
-    id: uid(),
-    supplyId,
-    claimId: r?.id ?? null,
-    taskId: r?.taskId ?? null,
-    receiptId,
-    actor: user.id,
-    kind,
-    qty,
-    delta,
-    balance,
-    created: now,
-    note: note.trim(),
-    automatic: Number(automatic || !!user.bot),
+  if (sign) {
+    const changes = [...totals].map(([id, delta]) => ({ id, delta }))
+    const changed = await exec(
+      c,
+      `UPDATE ls_supply s JOIN JSON_TABLE(?, '$[*]' COLUMNS(
+      id VARCHAR(40) CHARACTER SET utf8mb4 PATH '$.id', delta INT PATH '$.delta'
+    )) d ON d.id=s.id SET s.qty=s.qty+d.delta WHERE s.qty+d.delta>=0`,
+      [JSON.stringify(changes)],
+    )
+    ensure(changed === totals.size, '备品不存在或库存不足')
+  }
+  if (receipts.size) {
+    const changes = [...receipts].map(([id, row]) => ({ id, ...row }))
+    const changed = await exec(
+      c,
+      `UPDATE ls_receipt r JOIN JSON_TABLE(?, '$[*]' COLUMNS(
+      id CHAR(36) CHARACTER SET utf8mb4 PATH '$.id', supplyId VARCHAR(40) CHARACTER SET utf8mb4 PATH '$.supplyId', delta INT PATH '$.delta'
+    )) d ON d.id=r.id AND d.supplyId=r.supplyId SET r.remaining=r.remaining+d.delta
+    WHERE r.remaining+d.delta BETWEEN 0 AND r.qty`,
+      [JSON.stringify(changes)],
+    )
+    ensure(changed === receipts.size, '该批次可用数量已变化')
+  }
+  // Keep the input spelling for the JS map even if the MySQL identifier
+  // comparison matched a different case in a historical claim.
+  const stocks = await rows<{ id: string; qty: number }>(
+    c,
+    `SELECT d.id,s.qty FROM ls_supply s JOIN JSON_TABLE(?, '$[*]' COLUMNS(
+      id VARCHAR(40) CHARACTER SET utf8mb4 PATH '$'
+    )) d ON d.id=s.id`,
+    [JSON.stringify([...totals.keys()])],
+  )
+  ensure(stocks.length === totals.size, '备品不存在', 404)
+  const balances = new Map(stocks.map((s) => [s.id, s.qty - totals.get(s.id)!]))
+  const entries = lines.map(({ supplyId, claim, receiptId, qty }) => {
+    const delta = sign * qty
+    const balance = balances.get(supplyId)! + delta
+    balances.set(supplyId, balance)
+    return [
+      uid(),
+      supplyId,
+      claim?.id ?? null,
+      claim?.taskId ?? null,
+      receiptId,
+      user.id,
+      kind,
+      qty,
+      delta,
+      balance,
+      now,
+      note.trim(),
+      Number(automatic || !!user.bot),
+    ]
   })
+  for (let i = 0; i < entries.length; i += 400)
+    await exec(
+      c,
+      `INSERT INTO ls_movement
+      (id,supplyId,claimId,taskId,receiptId,actor,kind,qty,delta,balance,created,note,automatic)
+      VALUES ?`,
+      [entries.slice(i, i + 400)],
+    )
   change(ctx, 'supplies')
 }
+
+function claimLines(claim: Claim, lots: Lot[]): Movement[] {
+  return lots.map(({ qty, receiptId }) => ({ supplyId: claim.supplyId, claim, qty, receiptId }))
+}
+async function heldLines(c: Conn, claims: Claim[]) {
+  const lots = await heldLots(c, claims)
+  return claims.flatMap((r) => claimLines(r, lots.get(r.id)!))
+}
 export async function consumption(ctx: Context, claims: Claim[], undo = false) {
-  for (const claim of claims) {
-    for (const lot of await heldLots(ctx.c, claim))
-      await move(ctx, claim.supplyId, undo ? '撤销消耗' : '消耗', lot, claim)
+  await move(ctx, undo ? '撤销消耗' : '消耗', await heldLines(ctx.c, claims))
+}
+
+// Cancelling a task returns every unconsumed lot, including shared receipts.
+export async function cancelClaims(ctx: Context, claims: Claim[]) {
+  const used = claims.filter((r) => r.status === '已领用')
+  const waiting = claims.filter((r) => r.status === '待处理')
+  if (used.length) {
+    ensure(ctx.user.role === 'admin', '仅主管可取消任务', 403)
+    await move(ctx, '归还', await heldLines(ctx.c, used), '取消任务，退回未消耗备品')
+    await exec(ctx.c, "UPDATE ls_claim SET status='已归还',returnedQty=qty WHERE id IN (?)", [
+      used.map((r) => r.id),
+    ])
+  }
+  if (waiting.length) {
+    await exec(
+      ctx.c,
+      "UPDATE ls_claim SET status='已撤回',decidedBy=?,decidedAt=?,decisionNote='主管取消任务',automatic=0 WHERE id IN (?)",
+      [ctx.user.id, ctx.now, waiting.map((r) => r.id)],
+    )
   }
 }
 type ClaimAction = {
@@ -303,8 +372,8 @@ export async function processClaim(ctx: Context, id: string, action: string, opt
     )
     const qty = opt.qty ?? r.qty - r.returnedQty
     ensure(qty > 0 && qty <= r.qty - r.returnedQty, '超过尚未退回的领用数量')
-    for (const lot of split(await heldLots(c, r), qty, opt.receiptId))
-      await move(ctx, r.supplyId, '归还', lot, r, note)
+    const lots = split((await heldLots(c, [r])).get(r.id)!, qty, opt.receiptId)
+    await move(ctx, '归还', claimLines(r, lots), note)
     await exec(
       c,
       "UPDATE ls_claim SET status=IF(returnedQty+?=qty,'已归还','已领用'),returnedQty=returnedQty+? WHERE id=?",
@@ -328,8 +397,8 @@ export async function processClaim(ctx: Context, id: string, action: string, opt
         opt.expectedStock == null || available.reduce((n, l) => n + l.qty, 0) === opt.expectedStock,
         '可用库存已变化，请重新确认发放批次',
       )
-      for (const lot of split(available, r.qty, opt.receiptId))
-        await move(ctx, r.supplyId, '领用', lot, r, note, opt.automatic)
+      const lots = split(available, r.qty, opt.receiptId)
+      await move(ctx, '领用', claimLines(r, lots), note, opt.automatic)
     }
     const status = withdraw ? '已撤回' : action === '发放' ? '已领用' : '已拒绝'
     await exec(
@@ -364,7 +433,7 @@ export async function processClaim(ctx: Context, id: string, action: string, opt
 }
 export async function claimLots(c: Conn, r: Claim) {
   return r.status === '已领用'
-    ? heldLots(c, r)
+    ? (await heldLots(c, [r])).get(r.id)!
     : r.status === '待处理'
       ? availableLots(c, r.supplyId)
       : []

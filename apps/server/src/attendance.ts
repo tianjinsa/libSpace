@@ -49,52 +49,72 @@ function rest(s: Shift, at: number) {
   }
 }
 
-// Exactly one running job is allowed per worker. A clock-out preserves the
-// assignment, the report, all stock reservations and the prior action history.
-async function pauseWork(ctx: Context, id: string, reason: string, at: number) {
-  const tasks = await rows<Task>(
+// A batch can contain different shift boundaries. Keep each worker's own
+// effective pause time and reason in both the task and its history.
+type Pause = { userId: string; reason: string; at: number }
+async function pauseWork(ctx: Context, pauses: Pause[]) {
+  const byUser = new Map(pauses.map((p) => [p.userId, p]))
+  const tasks = await rows<Pick<Task, 'id' | 'kind' | 'target' | 'version'> & { assignee: string }>(
     ctx.c,
-    "SELECT id,version,kind,target FROM ls_task WHERE assignee=? AND status='执行中'",
-    [id],
+    "SELECT id,assignee,version,kind,target FROM ls_task WHERE assignee IN (?) AND status='执行中'",
+    [[...byUser.keys()]],
   )
+  const stopped = new Map<string, number>()
+  if (!tasks.length) return stopped
+  const history = [],
+    notices = []
+  const snapshot = JSON.stringify({ status: '执行中', automatic: true })
   for (const t of tasks) {
-    await exec(ctx.c, "UPDATE ls_task SET status='已暂停',version=version+1,changed=? WHERE id=?", [
-      at,
+    const { userId, reason, at } = byUser.get(t.assignee)!
+    stopped.set(userId, (stopped.get(userId) ?? 0) + 1)
+    history.push([uid(), t.id, userId, reason + '暂停', at, t.version + 1, snapshot])
+    notices.push([
+      uid(),
+      userId,
+      t.target + ' · ' + t.kind + '因' + reason + '已暂停，可重新上班或加班后继续。',
+      ctx.now,
       t.id,
     ])
-    await insert(ctx.c, 'history', {
-      id: uid(),
-      taskId: t.id,
-      actor: id,
-      action: reason + '暂停',
-      created: at,
-      version: t.version + 1,
-      snapshot: JSON.stringify({ status: '执行中', automatic: true }),
-    })
-    await notice(
-      ctx.c,
-      id,
-      t.target + ' · ' + t.kind + '因' + reason + '已暂停，可重新上班或加班后继续。',
-      t.id,
-    )
-    change(ctx, 'news')
   }
-  return tasks.length
+  const match = tasks.map(() => 'WHEN ? THEN ?').join(' ')
+  await exec(
+    ctx.c,
+    `UPDATE ls_task SET status='已暂停',version=version+1,changed=CASE id ${match} END WHERE id IN (?)`,
+    [...tasks.flatMap((t) => [t.id, byUser.get(t.assignee)!.at]), tasks.map((t) => t.id)],
+  )
+  await exec(ctx.c, 'INSERT INTO ls_history(id,taskId,actor,action,created,version,snapshot) VALUES ?', [
+    history,
+  ])
+  await exec(ctx.c, 'INSERT INTO ls_notice(id,recipient,body,created,linkId) VALUES ?', [notices])
+  change(ctx, 'news')
+  return stopped
 }
 
-async function finish(
-  ctx: Context,
-  s: Shift,
-  reason: string,
-  at: number,
-  outScanned: number | null = null,
-) {
-  const stopped = await pauseWork(ctx, s.userId, reason, at)
-  await exec(ctx.c, 'UPDATE ls_shift SET ? WHERE id=?', [
-    { ...rest(s, at), ended: at, reason, stopped, outScanned },
-    s.id,
-  ])
-  await exec(ctx.c, "UPDATE ls_user SET duty='下班' WHERE id=?", [s.userId])
+type Departure = { shift: Shift; reason: string; at: number; outScanned?: number | null }
+async function finish(ctx: Context, departures: Departure[]) {
+  const pauses = departures.map(({ shift, reason, at }) => ({ userId: shift.userId, reason, at }))
+  const stopped = await pauseWork(ctx, pauses)
+  const changes = departures.map(({ shift, reason, at, outScanned }) => ({
+    id: shift.id,
+    ...rest(shift, at),
+    ended: at,
+    reason,
+    stopped: stopped.get(shift.userId) ?? 0,
+    outScanned: outScanned ?? null,
+  }))
+  const changed = await exec(
+    ctx.c,
+    `UPDATE ls_shift s JOIN JSON_TABLE(?, '$[*]' COLUMNS(
+    id CHAR(36) CHARACTER SET utf8mb4 PATH '$.id', restMs BIGINT PATH '$.restMs', restExtra BIGINT PATH '$.restExtra',
+    ended BIGINT PATH '$.ended', reason VARCHAR(40) PATH '$.reason', stopped INT PATH '$.stopped',
+    outScanned INT PATH '$.outScanned'
+  )) d ON d.id=s.id SET s.restMs=d.restMs,s.restExtra=d.restExtra,s.resting=NULL,
+    s.ended=d.ended,s.reason=d.reason,s.stopped=d.stopped,s.outScanned=d.outScanned
+    WHERE s.ended IS NULL`,
+    [JSON.stringify(changes)],
+  )
+  ensure(changed === departures.length, '班次已结束或变更，请刷新考勤')
+  await exec(ctx.c, "UPDATE ls_user SET duty='下班' WHERE id IN (?)", [pauses.map((p) => p.userId)])
   change(ctx, 'staff', 'attendance')
 }
 
@@ -102,7 +122,15 @@ export async function endDueShifts(ctx: Context) {
   const list = await rows<Shift>(ctx.c, 'SELECT * FROM ls_shift WHERE ended IS NULL AND untilAt<=?', [
     ctx.now,
   ])
-  for (const s of list) await finish(ctx, s, s.untilAt > s.planned ? '加班结束' : '到点下班', s.untilAt)
+  for (let i = 0; i < list.length; i += 300)
+    await finish(
+      ctx,
+      list.slice(i, i + 300).map((shift) => ({
+        shift,
+        reason: shift.untilAt > shift.planned ? '加班结束' : '到点下班',
+        at: shift.untilAt,
+      })),
+    )
 }
 export async function ensureOnDuty(ctx: Context) {
   if (ctx.user.bot) return
@@ -237,7 +265,7 @@ async function depart(ctx: Context, s: Shift | undefined, hours: Hours, input: P
     ensure(reason && reason.length <= 300, '请填写' + reviewKind + '原因（最多 300 字）', 400)
   const scan = reviewKind ? 0 : await verifyPunch(ctx, hours, input)
   const delayedMs = last ? now - last.planned : 0
-  if (s) await finish(ctx, s, '打卡下班', now, scan)
+  if (s) await finish(ctx, [{ shift: s, reason: '打卡下班', at: now, outScanned: scan }])
   else {
     const updated = await exec(
       c,
@@ -278,7 +306,7 @@ export async function punch(ctx: Context, action: string, input: PunchInput = {}
     ensure(s && (!input.shiftId || s.id === input.shiftId), '请先打卡上班')
     if (action === '休息') {
       ensure(!s.resting, '已在休息')
-      await pauseWork(ctx, id, '休息', now)
+      await pauseWork(ctx, [{ userId: id, reason: '休息', at: now }])
       await exec(c, 'UPDATE ls_shift SET resting=? WHERE id=?', [now, s.id])
     } else {
       ensure(action === '返岗' && s.resting, '当前未在休息')

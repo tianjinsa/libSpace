@@ -11,9 +11,10 @@ import type {
   Booking,
   Loan,
   Personal,
+  StudyInfo,
   Issue,
 } from '../../../packages/shared'
-import { day, overviewTopics, slotKey, type Slot } from '../../../packages/shared'
+import { day, minute, overviewTopics, slotKey, type Slot } from '../../../packages/shared'
 import {
   visible,
   liftCode,
@@ -27,70 +28,106 @@ import { effects } from '../../../packages/algorithms'
 import { availability } from './context'
 import { active, statistics } from './study'
 import { unfinished, workers } from './dispatch'
+import { shareRead, trackChanges } from './overviewCache'
 
-// Public inventory can be shared by readers of the same committed snapshot only.
-// Holding one promise also coalesces simultaneous requests after a return or a move.
-let inventory: { revision: number; pending: Promise<Overview['shelves']> } | undefined
+const mapStatus = shareRead<Awaited<ReturnType<typeof availability>>>()
+const staffJobs = shareRead<Overview['jobs']>()
+const calendar = shareRead<(at: number) => Slot[]>()
+const slotChanges = trackChanges<Slot>(
+  slotKey,
+  (a, b) => a.ends === b.ends && a.checked === b.checked && a.people === b.people,
+)
+async function readSlots(c: Conn, revision: number, now: number) {
+  // Include both ends of the rolling window in the shared query. A booking
+  // can expire or enter the eight-day view before the next database write.
+  const until = now + minute
+  const read = await calendar(
+    revision,
+    async () => {
+      const slots = await rows<Slot>(
+        c,
+        'SELECT target,starts,ends,checked,people FROM ls_booking WHERE ' +
+          active +
+          ' AND ends>? AND starts<? ORDER BY starts',
+        [now, until + 8 * day],
+      )
+      if (slots.every((s) => s.ends >= until && s.starts < now + 8 * day)) return () => slots
+      return (at) => slots.filter((s) => s.ends > at && s.starts < at + 8 * day)
+    },
+    now,
+    until,
+  )
+  return read(now)
+}
+
+// A public shelf and its zero count always exist in the layout, even after
+// the last book moves away. Each visibility scope owns a separate cursor.
+type Shelf = Overview['shelves'][number]
+const publicInventory = shareRead<Shelf[]>()
+const staffInventory = shareRead<Shelf[]>()
+function shelfChanges() {
+  return trackChanges<Shelf>(
+    (s) => s.shelf,
+    (a, b) =>
+      a.allocated === b.allocated &&
+      a.available === b.available &&
+      a.tiers?.length === b.tiers?.length &&
+      (!a.tiers || a.tiers.every((n, i) => n === b.tiers?.[i])),
+  )
+}
+const publicChanges = shelfChanges()
+const staffChanges = shelfChanges()
 const tierSums = Array.from(
   { length: levels },
   (_, i) =>
     `SUM(IF(tier<=${i + 1} AND tier+span>${i + 1},GREATEST(0,LEAST(${tierCapacity},n-(${i + 1}-tier)*${tierCapacity})),0))`,
 ).join(',')
-async function shelfCounts(c: Conn, revision: number) {
-  if (inventory?.revision === revision) return inventory.pending
-  const pending = rows<Overview['shelves'][number]>(
-    c,
-    `SELECT shelf,SUM(allocated) allocated,SUM(n) available,JSON_ARRAY(${tierSums}) tiers
+async function inventory(c: Conn, revision: number, internal: boolean) {
+  const shelves = await publicInventory(revision, async () => {
+    const counts = await rows<Shelf>(
+      c,
+      `SELECT shelf,SUM(allocated) allocated,SUM(n) available,JSON_ARRAY(${tierSums}) tiers
  FROM (SELECT b.id,b.shelf,b.allocated,b.tier,b.span,COUNT(c.id) n
  FROM ls_book b LEFT JOIN ls_copy c ON c.bookId=b.id AND c.status='公开在架'
  WHERE b.shelf IS NOT NULL GROUP BY b.id) q GROUP BY shelf`,
-  )
-  inventory = { revision, pending }
-  try {
-    return await pending
-  } catch (e) {
-    if (inventory?.pending === pending) inventory = undefined
-    throw e
-  }
+    )
+    const lookup = new Map(counts.map((p) => [p.shelf, p]))
+    return publicShelves.map(
+      (p) =>
+        lookup.get(p.id) ?? { shelf: p.id, allocated: 0, available: 0, tiers: Array(levels).fill(0) },
+    )
+  })
+  if (!internal) return shelves
+  return staffInventory(revision, async () => {
+    const counts = await rows<{ shelf: string; available: number }>(
+      c,
+      "SELECT location shelf,COUNT(*) available FROM ls_copy WHERE status='内部在库' GROUP BY location",
+    )
+    const lookup = new Map(counts.map((x) => [x.shelf, x.available]))
+    return shelves.concat(
+      internalShelves.map((p) => ({
+        shelf: p.id,
+        allocated: 0,
+        available: lookup.get(p.id) ?? 0,
+      })),
+    )
+  })
 }
-// A cursor is only valid in this process and within the retained change set.
-// A restart, old snapshot, or large turnover falls back to a complete calendar.
-let slotVersion = Date.now() * 1000,
-  slotFloor = slotVersion,
-  lastRevision = -1
-let indexed = new Map<string, Slot>()
-const changes = new Map<string, number>()
-function slotPatch(slots: Slot[], revision: number, since?: number) {
-  if (revision < lastRevision) return { slots, slotCursor: 0 }
-  lastRevision = revision
-  const next = new Map(slots.map((s) => [slotKey(s), s]))
-  const touched = new Set<string>()
-  for (const [k, s] of next) {
-    const old = indexed.get(k)
-    if (!old || s.ends !== old.ends || s.checked !== old.checked || s.people !== old.people)
-      touched.add(k)
+
+export async function studyInfo(c: Conn, userId: string): Promise<StudyInfo> {
+  const result = await rows<StudyInfo['bookings'][number] & { banUntil: number }>(
+    c,
+    `SELECT u.banUntil,b.target,b.starts,b.ends,b.status FROM ls_user u
+     LEFT JOIN ls_booking b ON b.userId=u.id AND b.${active}
+     WHERE u.id=? ORDER BY b.starts`,
+    [userId],
+  )
+  return {
+    stats: { banUntil: result[0].banUntil },
+    bookings: result.flatMap(({ target, starts, ends, status }) =>
+      target ? [{ target, starts, ends, status }] : [],
+    ),
   }
-  for (const k of indexed.keys()) if (!next.has(k)) touched.add(k)
-  if (touched.size) {
-    slotVersion++
-    for (const k of touched) changes.set(k, slotVersion)
-    if (changes.size > 4800) {
-      changes.clear()
-      slotFloor = slotVersion
-    }
-  }
-  indexed = next
-  if (since === undefined || since < slotFloor || since > slotVersion)
-    return { slots, slotCursor: slotVersion }
-  const removedSlots: string[] = [],
-    patch: Slot[] = []
-  for (const [k, n] of changes)
-    if (n > since) {
-      const s = next.get(k)
-      if (s) patch.push(s)
-      else removedSlots.push(k)
-    }
-  return { slots: patch, removedSlots, slotCursor: slotVersion }
 }
 export async function overview(
   c: Conn,
@@ -99,12 +136,14 @@ export async function overview(
   topics: readonly OverviewTopic[] = overviewTopics,
   since?: number,
   slotSince?: number,
+  shelfSince?: string,
+  mine = false,
 ): Promise<OverviewPatch> {
   const internal = user?.role === 'admin' || user?.role === 'staff',
     now = Date.now()
   const out: OverviewPatch = { revision: w.revision }
   if (topics.includes('map')) {
-    const { closed, faults } = await availability(c, w)
+    const { closed, faults } = await mapStatus(w.revision, () => availability(c, w))
     const publicTargets = (ids: string[]) =>
       ids.flatMap((id) => {
         if (visible(id, internal)) return [id]
@@ -124,39 +163,31 @@ export async function overview(
     out.traffic = traffic(w.simulation.running && !w.emergency, w.simulation.movement !== false, since)
   if (topics.includes('lifts')) out.lifts = w.lifts
   if (topics.includes('study')) {
-    const slots = await rows<Slot>(
-      c,
-      'SELECT target,starts,ends,checked,people FROM ls_booking WHERE ' +
-        active +
-        ' AND ends>? AND starts<? ORDER BY starts',
-      [now, now + 8 * day],
-    )
-    Object.assign(out, slotPatch(slots, w.revision, slotSince))
+    const slots = await readSlots(c, w.revision, now)
+    const patch = slotChanges(slots, w.revision, slotSince, now)
+    out.slots = patch.rows
+    out.slotCursor = patch.cursor
+    if (patch.removed) out.removedSlots = patch.removed
+    if (mine && user?.role === 'student') out.myStudy = await studyInfo(c, user.id)
   }
   if (topics.includes('books')) {
-    const counts = await shelfCounts(c, w.revision)
-    const lookup = new Map(counts.map((p) => [p.shelf, p]))
-    out.shelves = publicShelves.map(
-      (p) =>
-        lookup.get(p.id) ?? { shelf: p.id, allocated: 0, available: 0, tiers: Array(levels).fill(0) },
-    )
-    if (internal) {
-      const inventory = await rows<{ shelf: string; available: number }>(
-        c,
-        "SELECT location shelf,COUNT(*) available FROM ls_copy WHERE status='内部在库' GROUP BY location",
-      )
-      const map = new Map(inventory.map((x) => [x.shelf, x.available]))
-      for (const p of internalShelves)
-        out.shelves.push({ shelf: p.id, allocated: 0, available: map.get(p.id) ?? 0 })
-    }
+    const shelves = await inventory(c, w.revision, internal)
+    const scope = internal ? 'staff-' : 'public-'
+    const cursor = shelfSince?.startsWith(scope) ? Number(shelfSince.slice(scope.length)) : undefined
+    const patch = (internal ? staffChanges : publicChanges)(shelves, w.revision, cursor)
+    out.shelves = patch.rows
+    if (patch.cursor) out.shelfCursor = scope + patch.cursor
+    if (patch.removed) out.shelfDelta = true
   }
   if (topics.includes('staff'))
     out.jobs = internal
-      ? await rows(
-          c,
-          "SELECT target,COUNT(*) count,CAST(SUM(status='执行中') AS UNSIGNED) active,CAST(SUM(status IN ('已暂停','等待转派','等待协助')) AS UNSIGNED) waiting FROM ls_task WHERE " +
-            unfinished +
-            ' GROUP BY target',
+      ? await staffJobs(w.revision, () =>
+          rows<Overview['jobs'][number]>(
+            c,
+            "SELECT target,COUNT(*) count,CAST(SUM(status='执行中') AS UNSIGNED) active,CAST(SUM(status IN ('已暂停','等待转派','等待协助')) AS UNSIGNED) waiting FROM ls_task WHERE " +
+              unfinished +
+              ' GROUP BY target',
+          ),
         )
       : []
   if (topics.includes('news'))

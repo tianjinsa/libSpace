@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import ExportCsv from '../components/ExportCsv.vue'
 import TerminalSettings from './TerminalSettings.vue'
-import { csvText, csvTime } from '../../../../packages/shared/csv'
 import PageTitle from '../components/PageTitle.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import RequestState from '../components/RequestState.vue'
 import { useQuery } from '../components/useQuery'
-import DataTable from 'primevue/datatable'
+import DataTable, { type DataTableSortEvent } from 'primevue/datatable'
 import Column from 'primevue/column'
 import PageJump from '../components/PageJump.vue'
 import { Search, Settings2 } from 'lucide-vue-next'
-import { useApp, formatTime } from '../store'
+import { useApp, formatTime, studentSorts, studentPageSize } from '../store'
 import type { StudentInfo, Booking, Policy, World } from '../store'
 const a = useApp(),
   tab = ref(useRoute().query.tab === 'restricted' ? '受限学生' : '预约行为'),
@@ -21,17 +20,50 @@ const a = useApp(),
   selected = ref<Booking>(),
   reason = ref('')
 const correcting = computed(() => tab.value === '未到纠正')
-const { data, failed, load } = useQuery<{ students: StudentInfo[] }>(
-  () => (correcting.value ? '' : 'students'),
-  () => a.stamp('study'),
-)
-const students = computed(() => data.value?.students ?? [])
-const behavior = ref<{ processedData: StudentInfo[] }>()
 const first = ref(0)
+const sortField = ref<(typeof studentSorts)[number]>()
+const sortOrder = ref(1)
+function sort(event: DataTableSortEvent) {
+  sortField.value = studentSorts.find((s) => s === event.sortField)
+  sortOrder.value = event.sortOrder ?? 1
+  first.value = 0
+}
 watch([tab, q], () => (first.value = 0))
-const filter = (s: StudentInfo) => s.name.includes(q.value.trim()) || s.id.includes(q.value.trim())
-const visible = computed(() =>
-  students.value.filter((s) => filter(s) && (tab.value !== '受限学生' || s.banUntil > a.now)),
+const {
+  data,
+  failed,
+  load,
+  path: studentPath,
+} = useQuery<{
+  students: StudentInfo[]
+  total: number
+  period: number
+  nextExpiry: number | null
+}>(
+  () => {
+    if (correcting.value) return ''
+    const params = new URLSearchParams({ page: String(1 + Math.floor(first.value / studentPageSize)) })
+    if (q.value.trim()) params.set('q', q.value.trim())
+    if (tab.value === '受限学生') params.set('restricted', '1')
+    if (sortField.value) {
+      params.set('sort', sortField.value)
+      params.set('order', sortOrder.value === -1 ? 'desc' : 'asc')
+    }
+    return 'students?' + params
+  },
+  () => a.stamp('study'),
+  150,
+)
+watch(data, (d) => {
+  if (d && !d.students.length && first.value)
+    first.value = Math.max(0, (Math.ceil(d.total / studentPageSize) - 1) * studentPageSize)
+})
+// A restriction can expire without an accompanying WebSocket notification.
+watch(
+  () => !!data.value?.nextExpiry && data.value.nextExpiry <= a.now,
+  (expired) => {
+    if (expired) void load()
+  },
 )
 const {
   data: misses,
@@ -50,20 +82,6 @@ const {
 watch(misses, (d) => {
   if (d && !d.items.length && first.value) first.value = Math.max(0, (Math.ceil(d.total / 10) - 1) * 10)
 })
-// PrimeVue processes filtering and sorting before slicing the visible page.
-function exportBehavior() {
-  return csvText(behavior.value?.processedData ?? visible.value, {
-    学号: (s) => s.id,
-    学生: (s) => s.name,
-    统计天数: (s) => s.period,
-    正常: (s) => s.normal,
-    迟到: (s) => s.late,
-    未到: (s) => s.missed,
-    取消: (s) => s.cancelled,
-    预约资格: (s) => (s.banUntil > a.now ? '受限' : '正常'),
-    解除时间: (s) => (s.banUntil > a.now ? csvTime(s.banUntil) : ''),
-  })
-}
 async function openPolicy() {
   try {
     const { period, threshold, warning, banDays } = (await a.api<{ world: World }>('control')).world
@@ -96,7 +114,7 @@ async function correct() {
       <div>
         <PageTitle section="Reservations">预约管理</PageTitle>
         <p>
-          查看<span v-if="students[0]">最近 {{ students[0].period }} 天的</span
+          查看<span v-if="data?.period">最近 {{ data.period }} 天的</span
           >签到情况，处理系统异常造成的未到记录。
         </p>
       </div>
@@ -126,9 +144,9 @@ async function correct() {
           />
         </div>
         <ExportCsv
-          :source="correcting ? missedPath : exportBehavior"
+          :source="correcting ? missedPath : studentPath"
           :file="tab"
-          :disabled="correcting ? !misses?.total || missedFailed : !visible.length || failed"
+          :disabled="correcting ? !misses?.total || missedFailed : !data?.total || failed"
         />
       </div>
       <RequestState
@@ -139,14 +157,18 @@ async function correct() {
       />
       <RequestState v-else-if="!correcting && !data" label="预约行为" :failed="failed" @retry="load" />
       <DataTable
-        v-else-if="!correcting"
-        ref="behavior"
-        :value="visible"
+        v-else-if="!correcting && data"
+        lazy
+        :value="data.students"
+        :total-records="data.total"
+        :sort-field="sortField"
+        :sort-order="sortOrder"
+        @sort="sort"
         data-key="id"
         v-model:first="first"
         paginator
         :always-show-paginator="false"
-        :rows="12"
+        :rows="studentPageSize"
         :page-link-size="3"
         scrollable
         table-style="min-width:var(--students-table,620px)"
@@ -174,9 +196,9 @@ async function correct() {
         ></Column>
         <template #paginatorend>
           <PageJump
-            :page="first / 12 + 1"
-            :pages="Math.ceil(visible.length / 12)"
-            @update:page="first = ($event - 1) * 12"
+            :page="first / studentPageSize + 1"
+            :pages="Math.ceil(data.total / studentPageSize)"
+            @update:page="first = ($event - 1) * studentPageSize"
           />
         </template>
         <template #empty>暂无记录</template>

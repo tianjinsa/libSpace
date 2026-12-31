@@ -64,18 +64,15 @@ watch(
 watch(news, (open) => {
   if (open) lastSeen.value = newest.value || ''
 })
-function visible() {
-  if (!document.hidden) void a.refresh()
-}
 onMounted(() => {
   a.start()
   clock.value = window.setInterval(() => (a.now = Date.now()), 1000)
-  document.addEventListener('visibilitychange', visible)
+  document.addEventListener('visibilitychange', a.resume)
 })
 onBeforeUnmount(() => {
   a.stop()
   clearInterval(clock.value)
-  document.removeEventListener('visibilitychange', visible)
+  document.removeEventListener('visibilitychange', a.resume)
 })
 </script>
 <template>

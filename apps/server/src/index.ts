@@ -17,28 +17,32 @@ app.setErrorHandler((error, req, reply) => {
   const e = error as { statusCode?: number; code?: string; validation?: unknown }
   const status = e.statusCode ?? (e.code === 'ER_DUP_ENTRY' ? 409 : 500)
   if (status >= 500) req.log.error({ code: e.code, error: String(error) }, '请求失败')
-  reply
-    .code(status)
-    .send({
-      message:
-        error instanceof Problem
-          ? error.message
-          : e.validation
-            ? '参数格式不正确'
-            : status === 429
-              ? '操作过于频繁，请稍后重试'
-              : status === 413
-                ? '文件或请求超出大小限制'
-                : status === 409
-                  ? '记录已存在'
-                  : '请求处理失败',
-    })
+  reply.code(status).send({
+    message:
+      error instanceof Problem
+        ? error.message
+        : e.validation
+          ? '参数格式不正确'
+          : status === 429
+            ? '操作过于频繁，请稍后重试'
+            : status === 413
+              ? '文件或请求超出大小限制'
+              : status === 409
+                ? '记录已存在'
+                : '请求处理失败',
+  })
 })
 app.addHook('onSend', async (_req, reply, data) => {
   reply.header('Cache-Control', 'no-store')
   return data
 })
-await world(db)
+let publishedRevision = (await world(db)).revision
+app.addHook('onRequest', async (req, reply) => {
+  // A page can start its list query before the first WebSocket greeting.
+  // Mark the lower bound before any handler reads its database snapshot.
+  if (req.method === 'GET' && req.headers['x-libspace-start'] === '1')
+    reply.header('X-LibSpace-Revision', publishedRevision)
+})
 await app.register(rateLimit, { max: 500, timeWindow: 60000 })
 await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } })
 app.get('/ws', { websocket: true }, (ws) => {
@@ -48,9 +52,10 @@ app.get('/ws', { websocket: true }, (ws) => {
   }
   ws.on('error', () => ws.terminate())
   ws.on('message', () => ws.close(1008))
-  ws.send(JSON.stringify({ topics: ['connected'] }))
+  ws.send(JSON.stringify({ topics: ['connected'], revision: publishedRevision }))
 })
 const publish: Publish = (topics, revision) => {
+  publishedRevision = Math.max(publishedRevision, revision)
   const data = JSON.stringify({ revision, topics })
   for (const ws of app.websocketServer.clients) {
     if (ws.bufferedAmount > 64 * 1024) {

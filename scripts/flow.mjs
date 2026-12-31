@@ -45,8 +45,9 @@ try {
     login(w, '/staff/tasks', 'staff'),
     k.goto(root + '/kiosk/qr'),
   ])
-  await s.locator('.choices .p-toggleswitch').first().click()
-  await s.locator('.choices .p-toggleswitch').nth(1).click()
+  await button(s, '更多筛选').click()
+  await s.getByText('需要电源', { exact: true }).click()
+  await s.getByText('环境正常', { exact: true }).click()
   const resource = s
     .locator('.resource')
     .filter({ hasText: '有电源' })

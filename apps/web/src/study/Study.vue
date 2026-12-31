@@ -40,7 +40,7 @@ import {
   minute,
   day,
 } from '../store'
-import type { Place, Personal } from '../store'
+import type { Place, StudyInfo } from '../store'
 import Report from '../map/Report.vue'
 const props = defineProps<{ quick?: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -146,14 +146,18 @@ if (draft) {
 const choice = ref<number>(draft?.dialog?.start ?? start.value)
 const lengthChoice = ref<number>(draft?.dialog?.duration ?? duration.value)
 const party = ref<number>(draft?.dialog?.people ?? people.value)
+// The study page receives its own active bookings with the public calendar.
+// The map requests them only when its quick-booking dialog is actually open.
+const bundled = computed(() => (props.quick ? undefined : a.state.myStudy))
 const {
-  data: me,
+  data: separate,
   failed,
   load,
-} = useQuery<Personal>(
-  () => (isStudent.value ? 'me' : ''),
+} = useQuery<StudyInfo>(
+  () => (isStudent.value && !bundled.value ? 'me?view=study' : ''),
   () => a.stamp('study'),
 )
+const me = computed(() => bundled.value ?? separate.value)
 const verified = computed(() => !isStudent.value || !!me.value)
 if (draft) {
   watch(

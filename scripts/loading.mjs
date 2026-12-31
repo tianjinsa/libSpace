@@ -16,7 +16,12 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   const now = Date.parse('2026-12-26T22:35:00+08:00')
   await page.clock.setFixedTime(now)
-  await page.routeWebSocket('**/ws', () => {})
+  let socket, reconnectRevision
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws
+    if (reconnectRevision !== undefined)
+      ws.send(JSON.stringify({ topics: ['connected'], revision: reconnectRevision }))
+  })
   const sample = {
     id: 'A1',
     title: '导航示例',
@@ -95,7 +100,7 @@ try {
     }
     if (req.method() !== 'GET') writes.push(key)
     if (key === 'overview') return send(overview)
-    if (key === 'students') return send({ students: [], missed: [] })
+    if (key === 'students') return send({ students: [], total: 0, period: 30, nextExpiry: null })
     if (key === 'analytics') {
       const q = url.searchParams,
         source = q.get('source'),
@@ -488,9 +493,101 @@ try {
   await page.reload()
   await page.locator('.study').waitFor()
   assert.equal(await page.locator('html').getAttribute('data-skin'), null)
+
+  // A first greeting and an already-covered change must not launch more
+  // queries. A newer change during a slow read still needs another request.
+  const reads = []
+  let revision = 30
+  const announce = (topic, version) =>
+    socket.send(JSON.stringify({ topics: [topic], revision: version }))
+  await page.route('**/api/**', (r) => {
+    const url = new URL(r.request().url())
+    if (url.pathname === '/api/me') errors.push('预约页重复拉取个人记录')
+    if (url.pathname !== '/api/overview') return r.fallback()
+    const params = url.searchParams
+    const version = params.get('slotSince') === '30' ? 31 : revision
+    reads.push(params)
+    return r.fulfill({
+      json: {
+        ...overview,
+        revision: version,
+        slotCursor: version,
+        ...(params.has('slotSince') ? { slots: [], removedSlots: [] } : {}),
+        myStudy: { stats: { banUntil: version === 32 ? now + 60000 : 0 }, bookings: [] },
+      },
+    })
+  })
+  await page.reload()
+  await page.locator('.study-summary').waitFor()
+  announce('connected', revision)
+  announce('study', revision)
+  await page.waitForTimeout(300)
+  assert.equal(reads.length, 1)
+  assert.equal(reads[0].get('mine'), '1')
+  const slow = await delay('overview?', (q) => q.get('slotSince') === '30')
+  const pending = page.waitForRequest((r) => r.url().includes('slotSince=30'))
+  announce('study', ++revision)
+  await pending
+  announce('study', ++revision)
+  await page.waitForTimeout(270)
+  await slow.unblock()
+  await page.getByText(/因未到次数达到限制/).waitFor()
+  assert.equal(reads[1].get('slotSince'), '30')
+  assert.equal(reads[2].get('slotSince'), '31')
+  // All background updates should be covered by one refresh on return.
+  const visibility = (hidden) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  await visibility(true)
+  announce('study', ++revision)
+  await page.waitForTimeout(270)
+  announce('study', ++revision)
+  await page.waitForTimeout(270)
+  assert.equal(reads.length, 3)
+  await visibility(false)
+  await page.getByText(/因未到次数达到限制/).waitFor({ state: 'hidden' })
+  assert.equal(reads.length, 4)
+  assert.equal(reads[3].get('slotSince'), '32')
+  // A reconnect covers possible gaps even if the server revision is unchanged.
+  reconnectRevision = revision
+  const reconnected = page.waitForResponse((r) => r.url().includes('slotSince=34'))
+  await socket.close()
+  await reconnected
+  assert.equal(reads.length, 5)
+  assert.equal(reads[4].get('mine'), '1')
+  // A paged list can finish before the first greeting. Only replay its
+  // request if a commit was missed between the request and the greeting.
+  reconnectRevision = undefined
+  const pages = []
+  await page.route('**/api/students?**', (r) => {
+    pages.push(r.request())
+    return r.fulfill({
+      headers: { 'X-LibSpace-Revision': String(revision) },
+      json: { students: [], total: 0, period: 30, nextExpiry: null },
+    })
+  })
+  await page.goto(root + '/admin/students')
+  await page.locator('.p-datatable').waitFor()
+  announce('connected', revision)
+  await page.waitForTimeout(300)
+  assert.equal(pages.length, 1)
+  assert.equal(pages[0].headers()['x-libspace-start'], '1')
+  assert.equal(new URL(pages[0].url()).searchParams.get('page'), '1')
+  await page.reload()
+  await page.locator('.p-datatable').waitFor()
+  assert.equal(pages.length, 2)
+  const missed = page.waitForResponse((r) => r.url().includes('/api/students?'))
+  announce('connected', ++revision)
+  await missed
+  assert.equal(pages.length, 3)
+  assert.equal(pages[2].headers()['x-libspace-start'], undefined)
   assert.deepEqual(writes, [])
   assert.deepEqual(errors, [])
-  console.log('异步加载、失败重试、乱序筛选、统计下钻、任务返回、预约草稿、借阅确认与主题适配检查通过')
+  console.log(
+    '异步加载、失败重试、乱序筛选、统计下钻、任务返回、预约草稿、借阅确认、主题适配及增量同步检查通过',
+  )
 } finally {
   await browser.close()
 }

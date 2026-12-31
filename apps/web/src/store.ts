@@ -2,7 +2,8 @@ import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
-import { initialLifts, overviewTopics, slotKey } from '../../../packages/shared'
+import { initialLifts, overviewTopics } from '../../../packages/shared'
+import { mergeOverview } from './overview'
 import type { Overview, OverviewTopic, OverviewPatch, Role, User } from '../../../packages/shared'
 import type { Page } from './router'
 export * from '../../../packages/shared'
@@ -59,8 +60,13 @@ export const useApp = defineStore('app', () => {
   function say(detail: string, error = false) {
     toast.add({ severity: error ? 'error' : 'success', summary: detail, life: error ? 4600 : 2400 })
   }
+  let helloRevision: number | undefined
+  let earlyRevision = Infinity
   async function api<T = unknown>(path: string, data?: unknown, access = key.value): Promise<T> {
     const headers: Record<string, string> = {}
+    const session = epoch
+    const early = data === undefined && helloRevision === undefined && !path.startsWith('overview?')
+    if (early) headers['X-LibSpace-Start'] = '1'
     if (access) headers.Authorization = 'Bearer ' + access
     const form = data instanceof FormData
     if (data !== undefined) {
@@ -82,6 +88,11 @@ export const useApp = defineStore('app', () => {
         restore()
       }
       throw new Error((await response.json().catch(() => ({}))).message || '访问失败，请稍后重试')
+    }
+    if (early && session === epoch) {
+      const version = Number(response.headers.get('X-LibSpace-Revision') ?? -1)
+      if (helloRevision === undefined) earlyRevision = Math.min(earlyRevision, version)
+      else if (version < helloRevision) sync(['all'], helloRevision)
     }
     const mime = response.headers.get('content-type') || ''
     return mime.startsWith('image/') || mime.startsWith('text/csv')
@@ -113,8 +124,10 @@ export const useApp = defineStore('app', () => {
       const result = await api<{ token: string; user: User }>('login', { id, password }, '')
       sessionStorage.setItem('ls.' + result.user.role, JSON.stringify(result))
       if (role.value !== result.user.role) await router.push('/' + result.user.role)
-      restore()
-      sync(['connected'])
+      else {
+        restore()
+        enterPage()
+      }
     } catch (e) {
       error(e)
     } finally {
@@ -153,15 +166,24 @@ export const useApp = defineStore('app', () => {
     retry: number | undefined,
     backoff = 1200
   let socket: WebSocket | undefined, reconnect: number | undefined, flush: number | undefined
+  // A revision only acknowledges the topics included in that response.
+  // Explicit reloads and reconnects have no reliable lower bound.
   const events = new Set<string>(),
-    dirty = new Set<OverviewTopic>()
+    dirty = new Map<OverviewTopic, number>(),
+    received = new Map<OverviewTopic, number>()
+  let announced = -1
   function resetSync() {
     epoch++
     ready.value = []
     overviewFailed.value = false
     reading = false
     events.clear()
+    earlyRevision = Infinity
+    announced = -1
     dirty.clear()
+    received.clear()
+    window.clearTimeout(flush)
+    flush = undefined
     window.clearTimeout(retry)
     retry = undefined
     backoff = 1200
@@ -185,6 +207,7 @@ export const useApp = defineStore('app', () => {
     view++
     ready.value = []
     dirty.clear()
+    received.clear()
     retryOverview()
   }
   function retryOverview() {
@@ -193,27 +216,30 @@ export const useApp = defineStore('app', () => {
     overviewFailed.value = false
     void refresh()
   }
-  async function refresh(topics?: string[]) {
+  async function refresh(topics?: string[], revision = Infinity) {
     if (!logged.value) return
-    for (const t of needed()) if (!topics || topics.includes('all') || topics.includes(t)) dirty.add(t)
+    for (const t of needed()) {
+      if (topics && !topics.includes('all') && !topics.includes(t)) continue
+      if (revision > (received.get(t) ?? -1)) dirty.set(t, Math.max(revision, dirty.get(t) ?? -1))
+    }
     if (reading || !dirty.size || retry !== undefined) return
     const session = epoch,
       ticket = view,
       from = role.value
     reading = true
-    const requested = [...dirty]
+    const requested = [...dirty.keys()]
     dirty.clear()
     try {
       const started = Date.now()
-      const last = state.value.traffic
-      const cursor = last && requested.includes('traffic') ? '&since=' + last.cursor : ''
-      const slotCursor =
-        state.value.slotCursor && requested.includes('study')
-          ? '&slotSince=' + state.value.slotCursor
-          : ''
-      const patch = await api<OverviewPatch>(
-        'overview?topics=' + requested.join(',') + cursor + slotCursor,
-      )
+      const { traffic, slotCursor, shelfCursor } = state.value
+      const mine = page.value === 'study' && from === 'student' && requested.includes('study')
+      let url = 'overview?topics=' + requested.join(',')
+      if (traffic && requested.includes('traffic')) url += '&since=' + traffic.cursor
+      if (slotCursor && requested.includes('study')) url += '&slotSince=' + slotCursor
+      if (shelfCursor && requested.includes('books'))
+        url += '&shelfSince=' + encodeURIComponent(shelfCursor)
+      if (mine) url += '&mine=1'
+      const patch = await api<OverviewPatch>(url)
       if (session === epoch && ticket === view && from === role.value && logged.value) {
         // Absence of a requested topic is not an empty result. A delta
         // response also carries the array (possibly empty) and its cursor.
@@ -229,22 +255,12 @@ export const useApp = defineStore('app', () => {
         if (!Number.isFinite(patch.revision) || requested.some((t) => !present[t])) {
           throw new Error('数据不完整，正在重新加载')
         }
-        if (patch.slots && patch.removedSlots) {
-          const merged = new Map(state.value.slots.map((s) => [slotKey(s), s]))
-          for (const id of patch.removedSlots) merged.delete(id)
-          for (const s of patch.slots) merged.set(slotKey(s), s)
-          patch.slots = [...merged.values()].sort((a, b) => a.starts - b.starts)
-          delete patch.removedSlots
+        if (patch.traffic) serverOffset.value = Math.round(patch.traffic.at - (Date.now() + started) / 2)
+        state.value = mergeOverview(state.value, patch)
+        for (const t of requested) {
+          received.set(t, patch.revision)
+          if ((dirty.get(t) ?? Infinity) <= patch.revision) dirty.delete(t)
         }
-        if (patch.traffic) {
-          const t = patch.traffic
-          serverOffset.value = Math.round(t.at - (Date.now() + started) / 2)
-          if (t.delta && last)
-            t.visits = last.visits
-              .filter((v) => v.end! + (v.kind === 'in' ? 5000 : 0) > t.at)
-              .concat(t.visits)
-        }
-        state.value = { ...state.value, ...patch }
         if (requested.some((t) => !ready.value.includes(t)))
           ready.value = [...new Set([...ready.value, ...requested])]
         overviewFailed.value = false
@@ -267,22 +283,32 @@ export const useApp = defineStore('app', () => {
       }
     }
   }
-  function sync(topics: string[]) {
+  function sync(topics: string[], revision = Infinity) {
     for (const t of topics) events.add(t)
-    if (flush !== undefined) return
+    announced = Math.max(announced, revision)
+    if (flush !== undefined || document.hidden) return
     flush = window.setTimeout(() => {
       flush = undefined
+      if (document.hidden) return
+      const revision = announced
+      announced = -1
       if (!logged.value) {
         events.clear()
         return
       }
       if (events.has('connected')) events.add('all')
-      void refresh([...events])
+      void refresh([...events], revision)
       for (const t of events) count.value[t] = (count.value[t] || 0) + 1
       events.clear()
     }, 150)
   }
+  function resume() {
+    if (document.hidden) return
+    if (events.size) sync(['all'])
+    else void refresh()
+  }
   function start() {
+    const reconnecting = !!socket
     const ws = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
     )
@@ -291,7 +317,22 @@ export const useApp = defineStore('app', () => {
       if (socket === ws) connected.value = true
     }
     ws.onmessage = (e) => {
-      if (socket === ws) sync(JSON.parse(e.data).topics)
+      if (socket !== ws) return
+      const { topics, revision } = JSON.parse(e.data)
+      if (topics.includes('connected')) {
+        // Recheck queries that could have missed a commit before the socket
+        // opened. A reconnect always revalidates even after a server restart.
+        if (!reconnecting && Number.isSafeInteger(revision) && !document.hidden) {
+          helloRevision = revision
+          if (logged.value) {
+            void refresh(undefined, revision)
+            if (earlyRevision < revision) count.value.all = (count.value.all || 0) + 1
+          }
+        } else {
+          helloRevision = -1
+          sync(['connected'])
+        }
+      } else sync(topics, revision)
     }
     ws.onclose = () => {
       if (socket === ws) {
@@ -302,10 +343,10 @@ export const useApp = defineStore('app', () => {
   }
   function stop() {
     window.clearTimeout(reconnect)
-    window.clearTimeout(flush)
     resetSync()
     const ws = socket
     socket = undefined
+    helloRevision = undefined
     connected.value = false
     ws?.close()
   }
@@ -331,6 +372,7 @@ export const useApp = defineStore('app', () => {
     start,
     stop,
     refresh,
+    resume,
     enterPage,
     retryOverview,
     pageReady,

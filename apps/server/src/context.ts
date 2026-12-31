@@ -24,11 +24,17 @@ export function affected(id: string, scope: string) {
   return ancestors(id).includes(scope) || sameLift(id, scope)
 }
 export async function availability(c: Conn, w: World) {
-  const closed = (await rows<{ target: string }>(c, 'SELECT target FROM ls_closed')).map((x) => x.target)
-  const faults = await rows<Overview['faults'][number]>(
+  const status = await rows<Overview['faults'][number] | { target: string; kind: null; blocking: null }>(
     c,
-    "SELECT target,kind,blocking FROM ls_issue WHERE status<>'已解决'",
+    `SELECT target,NULL AS kind,NULL AS blocking FROM ls_closed
+     UNION ALL SELECT target,kind,blocking FROM ls_issue WHERE status<>'已解决'`,
   )
+  const closed: string[] = [],
+    faults: Overview['faults'] = []
+  for (const row of status) {
+    if (row.kind === null) closed.push(row.target)
+    else faults.push(row)
+  }
   return { closed, faults, emergency: w.emergency, utilities: w.utilities }
 }
 export async function requireOpen(ctx: Context, id: string) {

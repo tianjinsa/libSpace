@@ -57,10 +57,14 @@ export async function exec(c: Conn, sql: string, args: unknown[] = []) {
 export async function insert(c: Conn, table: string, record: object) {
   await exec(c, 'INSERT INTO ?? SET ?', ['ls_' + table, record])
 }
+export function world(c: Conn, lock: true): Promise<World & { heartbeat: number }>
+export function world(c: Conn, lock?: boolean): Promise<World>
 export async function world(c: Conn, lock = false) {
   const r = await one<World>(
     c,
-    'SELECT revision,policy,simulation,emergency,utilities,lift AS lifts FROM ls_world WHERE id=1' +
+    'SELECT revision,policy,simulation,emergency,utilities,lift AS lifts' +
+      (lock ? ',heartbeat' : '') +
+      ' FROM ls_world WHERE id=1' +
       (lock ? ' FOR UPDATE' : ''),
   )
   ensure(r, '请先初始化演示数据', 503)

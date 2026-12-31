@@ -8,6 +8,7 @@ import {
 import {
   taskHistoryColumns,
   bookingColumns,
+  studentColumns,
   personalLoanColumns,
   issueColumns,
   holdColumns,
@@ -46,6 +47,7 @@ import {
   shiftKinds,
   changeKinds,
   bookingStates,
+  studentSorts,
   bookFields,
   bookStates,
   bookOrders,
@@ -66,10 +68,21 @@ import { db, ensure, exec, insert, notice, one, rows, transaction, world, public
 import { digest, token, verify } from './security'
 import { change, validTarget, requireOpen } from './context'
 import type { Context } from './context'
-import { missedQuery, cancelAffected, checkIn, correct, release, reserve, statistics } from './study'
+import {
+  missedQuery,
+  cancelAffected,
+  checkIn,
+  correct,
+  release,
+  reserve,
+  statistics,
+  studentPage,
+  studentQuery,
+} from './study'
 import { lockTerminal, terminalCode } from './terminal'
 import {
   overview,
+  studyInfo,
   personal,
   personalQueries,
   analytics,
@@ -262,24 +275,30 @@ export function register(app: FastifyInstance, publish: Publish) {
           topics: opt(str(64)),
           since: opt(num(0, Number.MAX_SAFE_INTEGER)),
           slotSince: opt(num(0, Number.MAX_SAFE_INTEGER)),
+          shelfSince: opt(str(64)),
+          mine: opt(choice(['1'])),
         }),
       },
     },
     async (req) => {
       const user = await current(req)
-      const names = query(req).topics?.split(',')
+      const q = query(req)
+      const names = q.topics?.split(',')
       const topics = names ? overviewTopics.filter((t) => names.includes(t)) : overviewTopics
       ensure(!names || topics.length === new Set(names).size, '未知的概览数据类型', 400)
-      return transaction(async (c) =>
+      const read = async (c: import('./db').Conn) =>
         overview(
           c,
           await world(c),
           user,
           topics,
-          query(req).since === undefined ? undefined : Number(query(req).since),
-          query(req).slotSince === undefined ? undefined : Number(query(req).slotSince),
-        ),
-      )
+          q.since === undefined ? undefined : Number(q.since),
+          q.slotSince === undefined ? undefined : Number(q.slotSince),
+          q.shelfSince,
+          q.mine === '1',
+        )
+      // Both topics use only the world row and the anonymous in-memory trips.
+      return topics.every((t) => t === 'traffic' || t === 'lifts') ? read(db) : transaction(read)
     },
   )
   // A physical shelf also includes reserved slots and books awaiting removal.
@@ -381,7 +400,15 @@ export function register(app: FastifyInstance, publish: Publish) {
   )
   app.get(
     '/api/me',
-    { schema: { querystring: obj({ format, tab: opt(choice(Object.keys(personalQueries))) }) } },
+    {
+      schema: {
+        querystring: obj({
+          format,
+          tab: opt(choice(Object.keys(personalQueries))),
+          view: opt(choice(['study'])),
+        }),
+      },
+    },
     async (req, reply) => {
       const u = (await current(req, student))!
       const { format, tab } = query(req)
@@ -399,6 +426,7 @@ export function register(app: FastifyInstance, publish: Publish) {
             return streamCsv(reply, sql, holdColumns)
         }
       }
+      if (query(req).view === 'study') return studyInfo(db, u.id)
       return personal(db, await world(db), u.id)
     },
   )
@@ -601,10 +629,39 @@ export function register(app: FastifyInstance, publish: Publish) {
       return { world: w, stats: await analytics(c, w, at) }
     })
   })
-  app.get('/api/students', async (req) => {
-    await current(req, admin)
-    return { students: await statistics(db, (await world(db)).policy) }
-  })
+  app.get(
+    '/api/students',
+    {
+      schema: {
+        querystring: obj({
+          format,
+          q: opt(T.String({ maxLength: 100 })),
+          restricted: opt(choice(['1'])),
+          sort: opt(choice([...studentSorts])),
+          order: opt(choice(['asc', 'desc'])),
+          page: opt(num(1, 1000000)),
+        }),
+      },
+    },
+    async (req, reply) => {
+      await current(req, admin)
+      const { q, restricted, sort, order, page, format } = query(req)
+      const filters = { q, restricted: restricted === '1', sort, order }
+      if (format === 'csv') {
+        const { policy } = await world(db)
+        const now = Date.now()
+        return streamCsv(reply, studentQuery(policy, filters, now), studentColumns(now))
+      }
+      if (!page && !q && !restricted && !sort)
+        return { students: await statistics(db, (await world(db)).policy) }
+      return transaction(async (c) =>
+        studentPage(c, (await world(c)).policy, {
+          ...filters,
+          page: Number(page ?? 1),
+        }),
+      )
+    },
+  )
   app.get(
     '/api/students/missed',
     {
@@ -718,7 +775,7 @@ export function register(app: FastifyInstance, publish: Publish) {
           }
           const wasRunning = w.simulation.running
           const ctx: Context = { c, w, user, now: Date.now(), topics: new Set() }
-          if (!user.bot && user.role !== 'student') await endDueShifts(ctx)
+          if (name !== 'punch' && !user.bot && user.role !== 'student') await endDueShifts(ctx)
           const data = (await fn(ctx, req.body as Static<S>, requestId)) ?? { ok: true }
           await persist(ctx)
           await insert(c, 'action', {
